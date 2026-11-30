@@ -101,10 +101,7 @@ public sealed partial class MainWindow : Window
     private Services.LocalWebServer? _helpServer;
     private string _searchBuffer = "";
     private DispatcherTimer? _searchTimer;
-    private DispatcherTimer? _idleLockTimer;
-    private bool _isVaultLocked;
-    private static readonly TimeSpan IdleLockTimeout = TimeSpan.FromMinutes(15);
-
+    
     public MainWindow()
     {
         this.InitializeComponent();
@@ -181,67 +178,9 @@ public sealed partial class MainWindow : Window
         else if (!await UnlockVaultAsync()) { Close(); return; }
 
         RebuildTree();
-        InitializeIdleLock();
         Log($"Loaded {_servers.Count} server(s) from {AppPaths.ServerFile}");
     }
-
-    private void InitializeIdleLock()
-    {
-        _idleLockTimer = new DispatcherTimer { Interval = IdleLockTimeout };
-        _idleLockTimer.Tick += async (_, _) => await LockVaultAsync();
-
-        if (this.Content is UIElement root)
-        {
-            root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, _) => ResetIdleTimer()), true);
-            root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => ResetIdleTimer()), true);
-        }
-
-        _idleLockTimer.Start();
-    }
-
-    private void ResetIdleTimer()
-    {
-        if (!_isVaultLocked && _idleLockTimer is not null)
-        {
-            _idleLockTimer.Stop();
-            _idleLockTimer.Start();
-        }
-    }
-
-    public async Task LockVaultAsync()
-    {
-        if (_isVaultLocked) return;
-
-        // WinUI 3 allows only one ContentDialog at a time; defer locking if another dialog is open
-        if (this.Content?.XamlRoot is not null &&
-            VisualTreeHelper.GetOpenPopupsForXamlRoot(this.Content.XamlRoot).Any(p => p.Child is ContentDialog))
-        {
-            _idleLockTimer?.Start();
-            return;
-        }
-
-        _isVaultLocked = true;
-        _idleLockTimer?.Stop();
-
-        App.ClearMasterPassword();
-        _servers.Clear();
-        RebuildTree();
-        Log("Vault locked due to inactivity.");
-
-        if (await UnlockVaultAsync())
-        {
-            _isVaultLocked = false;
-            RebuildTree();
-            Log("Vault unlocked.");
-            ResetIdleTimer();
-        }
-        else
-        {
-            Close();
-        }
-    }
-
-    // --- Custom Classic Multiple Selection Logic ---
+    
     private void HandleSelection(TreeViewNode clickedNode, bool isCtrlDown, bool isShiftDown)
     {
         if (isCtrlDown)
@@ -1934,7 +1873,6 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
-        _idleLockTimer?.Stop();
         App.ClearMasterPassword();
         _servers.Clear();
         Application.Current.Exit();

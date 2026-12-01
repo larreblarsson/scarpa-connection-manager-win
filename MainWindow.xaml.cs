@@ -57,10 +57,8 @@ public class TreeItemData : System.ComponentModel.INotifyPropertyChanged
         }
     }
 
-    // Controls the blue vertical rectangle on the left
     public Visibility IndicatorVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
 
-    // Classic Windows 11 subtle grey full-row highlight (works in both light & dark mode)
     public Brush BackgroundBrush => IsSelected
         ? new SolidColorBrush(Windows.UI.Color.FromArgb(20, 128, 128, 128))
         : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -520,7 +518,6 @@ public sealed partial class MainWindow : Window
         _settings.RememberMaster = dlg.RememberMe;
         SettingsService.Save(_settings);
 
-        // --- START SECURITY FIX ---
         App.ActiveMasterPassword = dlg.Passphrase.ToSecureString(); // Lock it in RAM
         _servers = new List<ServerConfig>();
 
@@ -528,7 +525,6 @@ public sealed partial class MainWindow : Window
 
         if (dlg.RememberMe) CredentialVault.Set(App.ActiveMasterPassword.ToPlainString());
         else CredentialVault.Clear();
-        // --- END SECURITY FIX ---
 
         return true;
     }
@@ -556,7 +552,6 @@ public sealed partial class MainWindow : Window
                 continue;
             }
 
-            // --- START SECURITY FIX ---
             App.ActiveMasterPassword = dlg.Passphrase.ToSecureString(); // Lock it in RAM
             _settings.RememberMaster = dlg.RememberMe;
 
@@ -567,7 +562,6 @@ public sealed partial class MainWindow : Window
 
             try { _servers = CryptoStore.Load(App.ActiveMasterPassword); return true; }
             catch (Exception ex)
-            // --- END SECURITY FIX ---
             {
                 await ShowAlertAsync("Could not open vault", ex.Message);
                 return false;
@@ -675,7 +669,6 @@ public sealed partial class MainWindow : Window
         {
             var node = _selectedNodes[0];
 
-            // NEW: Block double-click actions (launching or expanding) if renaming
             if (node.Content is TreeItemData data && data.IsEditing)
                 return;
 
@@ -698,19 +691,14 @@ public sealed partial class MainWindow : Window
     {
         if (e.OriginalSource is DependencyObject element)
         {
-            // Ignore clicks on the scrollbar
             if (FindParent<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>(element) != null)
                 return;
 
-            // NEW: If the user clicked anywhere except inside the renaming TextBox itself,
-            // force the TreeView to take focus. This automatically triggers the 
-            // TextBox_LostFocus event and saves the new name!
             if (FindParent<TextBox>(element) == null)
             {
                 Tree.Focus(FocusState.Programmatic);
             }
 
-            // Existing logic: if they clicked completely outside any TreeViewItem, clear selection
             if (FindParent<TreeViewItem>(element) == null)
             {
                 ClearSelection();
@@ -737,7 +725,6 @@ public sealed partial class MainWindow : Window
             else
             {
                 ClearSelection();
-                // FIX: User right-clicked empty space, reset the rename "memory"
                 _lastClickedNode = null;
             }
         }
@@ -759,7 +746,6 @@ public sealed partial class MainWindow : Window
             targetFolder = path == AppPaths.RootFolder ? null : path;
         }
 
-        // FIXED: Changed 'target' to 'targetFolder'
         var dlg = new Dialogs.ServerDialog(null, AllFolders(), targetFolder);
         if (!await dlg.ShowModalAsync()) return;
 
@@ -812,7 +798,6 @@ public sealed partial class MainWindow : Window
         switch (e.Key)
         {
             case VirtualKey.Enter:
-                // NEW: If we are currently editing/creating a folder, let the TextBox handle the Enter key!
                 if (_selectedNodes.Count > 0 && _selectedNodes[0].Content is TreeItemData data && data.IsEditing)
                 {
                     return;
@@ -867,7 +852,6 @@ public sealed partial class MainWindow : Window
 
         _keyboardFocusNode = targetNode;
 
-        // Bring the new item into view and physically force the Windows focus onto it
         if (Tree.ContainerFromNode(targetNode) is Control container)
         {
             container.StartBringIntoView();
@@ -889,12 +873,9 @@ public sealed partial class MainWindow : Window
                 Log($"Opening SSH Window: {cfg.Name}");
                 string? logPath = cfg.LoggingEnabled ? ConnectionLauncher.ResolveLogPath(cfg) : null;
 
-                // Pass cfg and _servers directly so window launches instantly.
-                // SshSessionWindow resolves jump tunnels asynchronously in the background.
                 var sshWindow = new SshSessionWindow(cfg, logPath, _servers);
                 sshWindow.Activate();
 
-                // --- FOREGROUND FOCUS FIX ---
                 var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(sshWindow);
 
                 // 1. Increase delay to 150ms. This guarantees WinUI 3 has finished 
@@ -915,7 +896,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // This ensures the SSH connections are terminated safely when you click the 'X' on a tab
     private void SessionTabs_TabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
         if (args.Tab.Content is Controls.TerminalControl term)
@@ -971,14 +951,11 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            // Check if jump server is used
             var jumpServer = JumpServerService.ResolveJumpServer(server, _servers);
             if (jumpServer != null)
             {
                 Log($"Tunneling RDP through Jump Server: {jumpServer.Name}");
                 using var tunnel = await JumpServerService.EstablishTunnelAsync(jumpServer, server.Host, server.RdpPort > 0 ? server.RdpPort : 3389);
-
-                // Launch MSTSC targeting local tunnel end-point
                 var tunneledConfig = server.Clone();
                 tunneledConfig.Host = tunnel.LocalHost;
                 tunneledConfig.RdpPort = (int)tunnel.LocalPort;
@@ -1044,7 +1021,6 @@ public sealed partial class MainWindow : Window
 
         if (_nodeTags.TryGetValue(_selectedNodes[0], out var tag) && tag is ServerConfig cfg)
         {
-            // FIXED: Removed 'this.Content.XamlRoot' from the arguments
             var dlg = new Dialogs.ServerDialog(cfg, AllFolders());
             if (!await dlg.ShowModalAsync()) return;
 
@@ -1123,8 +1099,6 @@ public sealed partial class MainWindow : Window
         if (textBox.DataContext is TreeViewNode node && node.Content is TreeItemData data && data.IsEditing)
         {
             data.IsEditing = false;
-
-            // If they cancelled creating a NEW folder, just rebuild the tree to safely wipe away the temporary node
             if (_nodeTags.TryGetValue(node, out var tag) && tag is NewFolderMarker)
             {
                 RebuildTree();
@@ -1141,10 +1115,8 @@ public sealed partial class MainWindow : Window
 
         if (!_nodeTags.TryGetValue(treeNode, out var tag)) return;
 
-        // --- NEW FOLDER CREATION LOGIC ---
         if (tag is NewFolderMarker marker)
         {
-            // If they hit enter on an empty string, treat it as a cancel and remove the dummy node
             if (string.IsNullOrWhiteSpace(newName))
             {
                 RebuildTree();
@@ -1162,7 +1134,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // --- EXISTING RENAME LOGIC ---
         if (string.IsNullOrWhiteSpace(newName) || newName == data.Name) return;
 
         if (tag is ServerConfig server)
@@ -1264,7 +1235,6 @@ public sealed partial class MainWindow : Window
     {
         Tree.ContextFlyout?.Hide();
 
-        // Figure out where to put the new folder based on the current selection
         var parentNode = GetTargetParentNode();
         if (parentNode == null) return;
 
@@ -1274,20 +1244,17 @@ public sealed partial class MainWindow : Window
             targetFolder = path == AppPaths.RootFolder ? "" : path;
         }
 
-        // Create a temporary dummy node
         var newFolderData = new TreeItemData
         {
             Name = "",
             IconGlyph = "\uE8D5",
             IconColor = new SolidColorBrush(Microsoft.UI.Colors.Gold),
-            IsEditing = true // Immediately put it into edit mode!
+            IsEditing = true
         };
         var newNode = new TreeViewNode { Content = newFolderData };
 
-        // Tag it with our special marker so CommitRename knows it's new
         _nodeTags[newNode] = new NewFolderMarker { ParentPath = targetFolder };
 
-        // Insert at the top of the folder list and select it
         parentNode.Children.Insert(0, newNode);
 
         ClearSelection();
@@ -1350,12 +1317,10 @@ public sealed partial class MainWindow : Window
         _settings.RememberMaster = false;
         SettingsService.Save(_settings);
 
-        // Wipe it from the secure Windows Credential Manager
         CredentialVault.Clear();
 
         Log("Cleared saved master passphrase from Windows Credential Manager.");
 
-        // Show the confirmation popup
         await ShowAlertAsync("Passphrase Forgotten", "Your saved master passphrase has been successfully cleared from this computer.");
     }
 
@@ -1395,14 +1360,13 @@ public sealed partial class MainWindow : Window
             }
 
             _lastClickedNode = node;
-            _keyboardFocusNode = node; // NEW: Keep keyboard focus perfectly synced with the mouse
+            _keyboardFocusNode = node;
             _lastClickTime = now;
         }
     }
 
     private async void HelpAbout_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
-        // Fetch the version from the assembly and push it to the UI
         VersionTextBlock.Text = GetAppVersion();
 
         await AboutDialog.ShowAsync();
@@ -1416,7 +1380,6 @@ public sealed partial class MainWindow : Window
         return attribute?.InformationalVersion ?? "Unknown Version";
     }
 
-    // --- Async File Pickers ---
     private async Task<string?> PickFileAsync(string filterExtension)
     {
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -1437,7 +1400,6 @@ public sealed partial class MainWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 
-        // Lock the picker to ONLY encrypted vaults
         picker.FileTypeChoices.Add("Encrypted Vault", new List<string>() { ".scarpavault" });
         picker.SuggestedFileName = "ScarpaBackup_Secure";
 
@@ -1460,7 +1422,6 @@ public sealed partial class MainWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 
-        // Lock the picker to ONLY cleartext JSON
         picker.FileTypeChoices.Add("Clear-Text JSON", new List<string>() { ".json" });
         picker.SuggestedFileName = "ScarpaBackup_Cleartext";
 
@@ -1509,7 +1470,6 @@ public sealed partial class MainWindow : Window
 
                 foreach (var incomingServer in imported)
                 {
-                    // A server is a duplicate if it has the exact same Name and resides in the exact same Folder
                     bool isDuplicate = _servers.Any(existing =>
                         string.Equals(existing.Name ?? "", incomingServer.Name ?? "", StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(existing.Folder ?? "", incomingServer.Folder ?? "", StringComparison.OrdinalIgnoreCase));
@@ -1518,7 +1478,6 @@ public sealed partial class MainWindow : Window
                     {
                         _servers.Add(incomingServer);
 
-                        // If this imported server introduces a new folder, track it in settings
                         string folder = incomingServer.Folder ?? "";
                         if (!string.IsNullOrEmpty(folder) && !_settings.Folders.Contains(folder))
                         {
@@ -1535,8 +1494,8 @@ public sealed partial class MainWindow : Window
 
                 if (addedCount > 0)
                 {
-                    SettingsService.Save(_settings); // Save newly discovered folders
-                    Persist(); // Save the new servers
+                    SettingsService.Save(_settings);
+                    Persist();
                     RebuildTree();
                 }
 
@@ -1557,12 +1516,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Reusable WinUI 3 Password Dialog for the Export/Import process
     private async Task<string?> PromptForPasswordAsync(string title, string promptText)
     {
         var passBox = new PasswordBox { PlaceholderText = "Password" };
 
-        // Optional UX improvement: Ensure the password box gets focus immediately so the user can just start typing
         passBox.Loaded += (s, e) => passBox.Focus(FocusState.Programmatic);
 
         var dialog = new ContentDialog
@@ -1571,7 +1528,7 @@ public sealed partial class MainWindow : Window
             Content = new StackPanel { Spacing = 12, Children = { new TextBlock { Text = promptText }, passBox } },
             PrimaryButtonText = "OK",
             CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary, // This maps the Enter key to the OK button
+            DefaultButton = ContentDialogButton.Primary,
             XamlRoot = this.Content.XamlRoot
         };
 
@@ -1579,8 +1536,6 @@ public sealed partial class MainWindow : Window
         return result == ContentDialogResult.Primary ? passBox.Password : null;
     }
 
-    // --- Helper for deduplicating, saving, and refreshing the UI ---
-    // Added 'warningMessage = null' to the parameters
     private async void ProcessImportedServers(List<ServerConfig>? imported, string sourceName, List<string>? additionalFolders = null, string? warningMessage = null)
     {
         if ((imported == null || imported.Count == 0) && (additionalFolders == null || additionalFolders.Count == 0))
@@ -1663,7 +1618,6 @@ public sealed partial class MainWindow : Window
         string resultMsg = $"Imported {addedCount} session(s) and synced folders from {sourceName}.";
         if (skippedCount > 0) resultMsg += $" Skipped {skippedCount} duplicate(s).";
 
-        // Append the warning message to the final dialog if one was provided
         if (!string.IsNullOrEmpty(warningMessage))
         {
             resultMsg += $"\n\n{warningMessage}";
@@ -1726,7 +1680,6 @@ public sealed partial class MainWindow : Window
             Log($"Importing MobaXterm sessions from: {path}");
             var (servers, folders) = Importers.FromMobaXterm(path);
 
-            // Pass the warning message specifically for MobaXterm
             ProcessImportedServers(servers, "MobaXterm", folders,
                 "Note: MobaXterm encrypts saved passwords, so they could not be imported. You will need to re-enter and save your passwords for these sessions.");
         }
@@ -1758,7 +1711,6 @@ public sealed partial class MainWindow : Window
                 {
                     ApplyGlobalDefaultsToImportedServer(incomingServer);
 
-                    // Deduplication: A server is a duplicate if it has the exact same Name and Folder
                     bool isDuplicate = _servers.Any(existing =>
                         string.Equals(existing.Name ?? "", incomingServer.Name ?? "", StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(existing.Folder ?? "", incomingServer.Folder ?? "", StringComparison.OrdinalIgnoreCase));
@@ -1767,7 +1719,6 @@ public sealed partial class MainWindow : Window
                     {
                         _servers.Add(incomingServer);
 
-                        // If this imported server introduces a new folder, track it in settings
                         string folder = incomingServer.Folder ?? "";
                         if (!string.IsNullOrEmpty(folder) && folder != AppPaths.RootFolder && !_settings.Folders.Contains(folder))
                         {
@@ -1784,9 +1735,9 @@ public sealed partial class MainWindow : Window
 
                 if (addedCount > 0)
                 {
-                    SettingsService.Save(_settings); // Save newly discovered folders
-                    Persist(); // Save the newly added servers into the encrypted vault
-                    RebuildTree(); // Refresh the UI
+                    SettingsService.Save(_settings);
+                    Persist();
+                    RebuildTree();
                 }
 
                 string resultMsg = $"Imported {addedCount} SecureCRT session(s).";
@@ -1811,13 +1762,11 @@ public sealed partial class MainWindow : Window
     private void GlobalDefaults_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         var dialog = new scarpa_connection_manager_win.Dialogs.GlobalDefaultsDialog();
-        // FIXED: Window uses Activate() to show itself. ShowAsync() is only for ContentDialog.
         dialog.Activate();
     }
 
     private void ApplyGlobalDefaultsToImportedServer(ServerConfig server)
     {
-        // Removed the 'if' check! We unconditionally apply Global Defaults to all imports.
         var localSettings = new Services.UnpackagedSettings();
 
         server.TermFont = localSettings.Values["GlobalDefaultFont"] as string ?? "Cascadia Mono 16";
@@ -1870,7 +1819,6 @@ public sealed partial class MainWindow : Window
         var mirrorWindow = new Dialogs.AndroidMirrorWindow();
         mirrorWindow.Activate();
     }
-
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         App.ClearMasterPassword();
@@ -1880,7 +1828,6 @@ public sealed partial class MainWindow : Window
 
     private async Task CheckDisclaimerOnStartup()
     {
-        // Safely check the boolean in your existing settings model
         if (!_settings.DisclaimerAccepted)
         {
             await ShowDisclaimerAsync();
@@ -1896,24 +1843,20 @@ public sealed partial class MainWindow : Window
 
         if (result == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary)
         {
-            // User accepted - save using your existing SettingsService
             _settings.DisclaimerAccepted = true;
             SettingsService.Save(_settings);
         }
         else
         {
-            // User hit Cancel or closed the window without accepting
             Application.Current.Exit();
         }
     }
 
     private async void HelpResetDisclaimer_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
-        // Reset the boolean and save
         _settings.DisclaimerAccepted = false;
         SettingsService.Save(_settings);
 
-        // Inform the user rather than showing the disclaimer immediately
         await ShowAlertAsync("Disclaimer Reset", "The legal disclaimer has been reset. You will be prompted to accept it again the next time you start the application.");
     }
 
@@ -1932,16 +1875,13 @@ public sealed partial class MainWindow : Window
     }
     private void Tree_CharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs args)
     {
-        // Do not intercept keystrokes if the user is currently renaming a folder or server
         if (_selectedNodes.Count > 0 && _selectedNodes[0].Content is TreeItemData data && data.IsEditing)
             return;
 
-        // Ignore non-printable control characters (Enter, Escape, etc.)
         if (char.IsControl(args.Character)) return;
 
         _searchBuffer += args.Character;
 
-        // Reset the 1-second timeout timer
         _searchTimer?.Stop();
         _searchTimer?.Start();
 

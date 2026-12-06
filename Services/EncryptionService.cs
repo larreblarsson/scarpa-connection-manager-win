@@ -10,66 +10,83 @@ public static class EncryptionService
     private const int SaltSize = 16;
     private const int NonceSize = 12;
     private const int TagSize = 16;
-    private const int Iterations = 600000;
+    private const int HeaderSize = SaltSize + NonceSize + TagSize;
+    private const int Iterations = 600_000;
 
-    // Generates a 256-bit key from the Master Password
-    private static byte[] DeriveKey(string masterPassword, byte[] salt)
+    private static byte[] DeriveKey(string masterPassword, ReadOnlySpan<byte> salt)
     {
-        using var pbkdf2 = new Rfc2898DeriveBytes(masterPassword, salt, Iterations, HashAlgorithmName.SHA256);
-        return pbkdf2.GetBytes(32);
+        byte[] passwordBytes = Encoding.UTF8.GetBytes(masterPassword);
+        try
+        {
+            return Rfc2898DeriveBytes.Pbkdf2(passwordBytes, salt, Iterations, HashAlgorithmName.SHA256, 32);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passwordBytes);
+        }
     }
 
     public static byte[] Encrypt(string plainText, string masterPassword)
     {
-        byte[] salt = new byte[SaltSize];
-        RandomNumberGenerator.Fill(salt);
+        ArgumentNullException.ThrowIfNull(plainText);
+        ArgumentNullException.ThrowIfNull(masterPassword);
 
-        byte[] nonce = new byte[NonceSize];
+        byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
+        byte[] output = new byte[HeaderSize + plainBytes.Length];
+
+        Span<byte> salt = output.AsSpan(0, SaltSize);
+        Span<byte> nonce = output.AsSpan(SaltSize, NonceSize);
+        Span<byte> tag = output.AsSpan(SaltSize + NonceSize, TagSize);
+        Span<byte> cipherBytes = output.AsSpan(HeaderSize);
+
+        RandomNumberGenerator.Fill(salt);
         RandomNumberGenerator.Fill(nonce);
 
-        byte[] key = DeriveKey(masterPassword, salt);
-        byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
-        byte[] cipherBytes = new byte[plainBytes.Length];
-        byte[] tag = new byte[TagSize];
-
-        using (var aesGcm = new AesGcm(key, TagSize))
+        byte[]? key = null;
+        try
         {
+            key = DeriveKey(masterPassword, salt);
+            using var aesGcm = new AesGcm(key, TagSize);
             aesGcm.Encrypt(nonce, plainBytes, cipherBytes, tag);
+            return output;
         }
-
-        // Bundle everything into a single payload: Salt + Nonce + Tag + Ciphertext
-        using var ms = new MemoryStream();
-        ms.Write(salt, 0, salt.Length);
-        ms.Write(nonce, 0, nonce.Length);
-        ms.Write(tag, 0, tag.Length);
-        ms.Write(cipherBytes, 0, cipherBytes.Length);
-        return ms.ToArray();
+        finally
+        {
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
     }
 
     public static string Decrypt(byte[] encryptedData, string masterPassword)
     {
-        using var ms = new MemoryStream(encryptedData);
+        ArgumentNullException.ThrowIfNull(encryptedData);
+        ArgumentNullException.ThrowIfNull(masterPassword);
 
-        byte[] salt = new byte[SaltSize];
-        ms.Read(salt, 0, SaltSize);
+        if (encryptedData.Length < HeaderSize)
+            throw new InvalidDataException("Encrypted data is corrupted (too short).");
 
-        byte[] nonce = new byte[NonceSize];
-        ms.Read(nonce, 0, NonceSize);
+        ReadOnlySpan<byte> salt = encryptedData.AsSpan(0, SaltSize);
+        ReadOnlySpan<byte> nonce = encryptedData.AsSpan(SaltSize, NonceSize);
+        ReadOnlySpan<byte> tag = encryptedData.AsSpan(SaltSize + NonceSize, TagSize);
+        ReadOnlySpan<byte> cipherBytes = encryptedData.AsSpan(HeaderSize);
 
-        byte[] tag = new byte[TagSize];
-        ms.Read(tag, 0, TagSize);
-
-        byte[] cipherBytes = new byte[(int)(ms.Length - ms.Position)];
-        ms.Read(cipherBytes, 0, cipherBytes.Length);
-
-        byte[] key = DeriveKey(masterPassword, salt);
         byte[] plainBytes = new byte[cipherBytes.Length];
-
-        using (var aesGcm = new AesGcm(key, TagSize))
+        byte[]? key = null;
+        try
         {
+            key = DeriveKey(masterPassword, salt);
+            using var aesGcm = new AesGcm(key, TagSize);
             aesGcm.Decrypt(nonce, cipherBytes, tag, plainBytes);
+            return Encoding.UTF8.GetString(plainBytes);
         }
-
-        return Encoding.UTF8.GetString(plainBytes);
+        catch (CryptographicException ex)
+        {
+            throw new UnauthorizedAccessException("Incorrect master password or corrupted data.", ex);
+        }
+        finally
+        {
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
     }
 }

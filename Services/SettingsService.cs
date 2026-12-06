@@ -12,35 +12,55 @@ namespace ScarpaConnectionManager.Services;
 
 public static class SettingsService
 {
-    private static JsonSerializerOptions GetJsonOptions()
+    private static readonly object _lock = new();
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true
-        };
-        options.Converters.Add(new SecureStringDpapiConverter());
-        return options;
-    }
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        Converters = { new SecureStringDpapiConverter() }
+    };
 
     public static AppSettings Load()
     {
-        try
+        lock (_lock)
         {
-            if (File.Exists(AppPaths.SettingsFile))
+            try
             {
-                string json = File.ReadAllText(AppPaths.SettingsFile);
-                return JsonSerializer.Deserialize<AppSettings>(json, GetJsonOptions()) ?? new AppSettings();
+                if (File.Exists(AppPaths.SettingsFile))
+                {
+                    string json = File.ReadAllText(AppPaths.SettingsFile);
+                    return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+                }
             }
+            catch { /* corrupt settings must never block startup */ }
+            return new AppSettings();
         }
-        catch { /* corrupt settings must never block startup */ }
-        return new AppSettings();
     }
 
     public static void Save(AppSettings settings)
     {
-        AppPaths.EnsureDirectories();
-        string json = JsonSerializer.Serialize(settings, GetJsonOptions());
-        File.WriteAllText(AppPaths.SettingsFile, json);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        lock (_lock)
+        {
+            AppPaths.EnsureDirectories();
+            string json = JsonSerializer.Serialize(settings, JsonOptions);
+
+            string tempFile = Path.Combine(AppPaths.DataDir, $"settings_{Guid.NewGuid():N}.tmp");
+            try
+            {
+                File.WriteAllText(tempFile, json);
+                File.Move(tempFile, AppPaths.SettingsFile, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+                throw;
+            }
+        }
     }
 }
 
@@ -51,21 +71,28 @@ public class SecureStringDpapiConverter : JsonConverter<SecureString>
 {
     public override SecureString? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
+        if (reader.TokenType == JsonTokenType.Null) return null;
+
         string? base64Encrypted = reader.GetString();
         if (string.IsNullOrEmpty(base64Encrypted)) return null;
 
+        byte[]? decryptedBytes = null;
+        char[]? chars = null;
         try
         {
             byte[] encryptedBytes = Convert.FromBase64String(base64Encrypted);
 
             // Decrypt using the current Windows user's master key
-            byte[] decryptedBytes = ProtectedData.Unprotect(encryptedBytes, null, DataProtectionScope.CurrentUser);
-            string plainText = Encoding.UTF8.GetString(decryptedBytes);
+            decryptedBytes = ProtectedData.Unprotect(encryptedBytes, null, DataProtectionScope.CurrentUser);
+
+            int charCount = Encoding.UTF8.GetCharCount(decryptedBytes);
+            chars = new char[charCount];
+            Encoding.UTF8.GetChars(decryptedBytes, chars);
 
             var secureString = new SecureString();
-            foreach (char c in plainText)
+            for (int i = 0; i < chars.Length; i++)
             {
-                secureString.AppendChar(c);
+                secureString.AppendChar(chars[i]);
             }
             secureString.MakeReadOnly();
             return secureString;
@@ -74,6 +101,11 @@ public class SecureStringDpapiConverter : JsonConverter<SecureString>
         {
             // Failsafe: If decryption fails (e.g., copied to another PC or user profile), return null
             return null;
+        }
+        finally
+        {
+            if (decryptedBytes != null) CryptographicOperations.ZeroMemory(decryptedBytes);
+            if (chars != null) Array.Clear(chars);
         }
     }
 
@@ -85,13 +117,17 @@ public class SecureStringDpapiConverter : JsonConverter<SecureString>
             return;
         }
 
-        IntPtr unmanagedString = IntPtr.Zero;
+        IntPtr bstr = IntPtr.Zero;
+        char[]? chars = null;
+        byte[]? plainBytes = null;
         try
         {
-            unmanagedString = Marshal.SecureStringToGlobalAllocUnicode(value);
-            string plainText = Marshal.PtrToStringUni(unmanagedString) ?? string.Empty;
+            bstr = Marshal.SecureStringToBSTR(value);
+            int length = value.Length;
+            chars = new char[length];
+            Marshal.Copy(bstr, chars, 0, length);
 
-            byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
+            plainBytes = Encoding.UTF8.GetBytes(chars);
 
             // Encrypt using the current Windows user's master key
             byte[] encryptedBytes = ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser);
@@ -100,10 +136,9 @@ public class SecureStringDpapiConverter : JsonConverter<SecureString>
         }
         finally
         {
-            if (unmanagedString != IntPtr.Zero)
-            {
-                Marshal.ZeroFreeGlobalAllocUnicode(unmanagedString);
-            }
+            if (plainBytes != null) CryptographicOperations.ZeroMemory(plainBytes);
+            if (chars != null) Array.Clear(chars);
+            if (bstr != IntPtr.Zero) Marshal.ZeroFreeBSTR(bstr);
         }
     }
 }

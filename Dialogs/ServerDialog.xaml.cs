@@ -5,9 +5,10 @@ using ScarpaConnectionManager.Models;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using System.IO;
 
 namespace scarpa_connection_manager_win.Dialogs;
 
@@ -19,49 +20,54 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     public bool Saved { get; private set; } = false;
 
     private bool _isColorUpdating = false;
+    private bool _isUpdatingAntiIdle = false;
+    private bool _isDialogOpen = false;
     private TaskCompletionSource<bool>? _tcs;
 
     public ObservableCollection<PortForwardRule> PortForwardRules { get; set; } = new();
-    private ObservableCollection<JumpHost> _jumpHosts = new();
+    private readonly ObservableCollection<JumpHost> _jumpHosts = new();
 
     public ServerDialog(ServerConfig? existingConfig, IEnumerable<string> folders, string? defaultFolder = null)
     {
         this.InitializeComponent();
         this.Title = existingConfig == null ? "Add Server" : $"Edit {existingConfig.Name}";
+        this.SystemBackdrop = new MicaBackdrop();
 
-        // Center the window on the screen
+        // Center the window on the active monitor and clamp to its work area
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
         var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
 
-        string iconPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Assets\\scarpa_icon.ico");
-        if (System.IO.File.Exists(iconPath))
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets\\scarpa_icon.ico");
+        if (File.Exists(iconPath))
         {
             appWindow.SetIcon(iconPath);
         }
 
-        int windowWidth = 850;
-        int windowHeight = 1010;
+        int desiredWidth = 850;
+        int desiredHeight = 920;
 
-        var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(windowId, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
+        var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(windowId, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest);
         if (displayArea != null)
         {
             var workArea = displayArea.WorkArea;
-            // Added workArea.X and workArea.Y to properly center on secondary monitors
-            var x = workArea.X + ((workArea.Width - windowWidth) / 2);
-            var y = workArea.Y + ((workArea.Height - windowHeight) / 2);
+            int windowWidth = Math.Min(desiredWidth, Math.Max(640, workArea.Width - 40));
+            int windowHeight = Math.Min(desiredHeight, Math.Max(540, workArea.Height - 40));
+            int x = workArea.X + Math.Max(0, (workArea.Width - windowWidth) / 2);
+            int y = workArea.Y + Math.Max(0, (workArea.Height - windowHeight) / 2);
             appWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, windowWidth, windowHeight));
         }
         else
         {
-            appWindow.Resize(new Windows.Graphics.SizeInt32(windowWidth, windowHeight));
+            appWindow.Resize(new Windows.Graphics.SizeInt32(desiredWidth, desiredHeight));
         }
 
         NavView.SelectedItem = NavView.MenuItems[0];
-        foreach (var f in folders) FolderBox.Items.Add(f);
+        foreach (var f in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            FolderBox.Items.Add(f);
+        }
 
-        NavView.SelectedItem = NavView.MenuItems[0];
-        foreach (var f in folders) FolderBox.Items.Add(f);
         TermFontBox.ItemsSource = GetSystemFontFamilies();
 
         if (existingConfig != null)
@@ -71,7 +77,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             // General
             NameBox.Text = Config.Name ?? "";
             HostBox.Text = Config.Host ?? "";
-            PortBox.Text = Config.Port.ToString();
+            PortBox.Text = (Config.Port > 0 ? Config.Port : 22).ToString();
 
             if (!string.IsNullOrEmpty(Config.Folder) && FolderBox.Items.Contains(Config.Folder))
                 FolderBox.SelectedItem = Config.Folder;
@@ -85,8 +91,12 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             foreach (ComboBoxItem item in AuthMethodBox.Items)
             {
                 if (item != null && item.Content?.ToString() == Config.AuthMethod)
+                {
                     AuthMethodBox.SelectedItem = item;
+                    break;
+                }
             }
+            if (AuthMethodBox.SelectedItem == null) AuthMethodBox.SelectedIndex = 0;
 
             // Login Actions
             LoginActions.Clear();
@@ -140,24 +150,26 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             // Appearance
             string fontStr = Config.TermFont ?? "Consolas 16";
             int lastSpace = fontStr.LastIndexOf(' ');
-            string fontName = lastSpace > 0 ? fontStr.Substring(0, lastSpace).Trim() : fontStr;
+            string fontName = lastSpace > 0 ? fontStr[..lastSpace].Trim() : fontStr;
             double fontSize = 16;
 
-            if (lastSpace > 0 && double.TryParse(fontStr.Substring(lastSpace + 1), out double parsedSize))
+            if (lastSpace > 0 &&
+                double.TryParse(fontStr[(lastSpace + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedSize) &&
+                parsedSize >= 6 && parsedSize <= 144)
             {
                 fontSize = parsedSize;
             }
 
             SetComboValue(TermFontBox, fontName);
-            SetComboValue(TermFontSizeBox, fontSize.ToString());
+            SetComboValue(TermFontSizeBox, fontSize.ToString(CultureInfo.InvariantCulture));
 
             TermFgBox.Text = Config.TermForeground ?? "#000000";
             TermBgBox.Text = Config.TermBackground ?? "#FFFFDD";
             TermScrollbackBox.Value = Config.TermScrollback > 0 ? Config.TermScrollback : 10000;
 
             SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview);
+            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
+            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
 
             string targetPalette = Config.TermPalette ?? "None";
             foreach (ComboBoxItem item in PaletteBox.Items)
@@ -171,12 +183,15 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
             // RDP
             RdpEnabledSwitch.IsOn = Config.RdpEnabled;
-            RdpPortBox.Text = Config.RdpPort.ToString();
+            RdpPortBox.Text = (Config.RdpPort > 0 ? Config.RdpPort : 3389).ToString();
 
             foreach (ComboBoxItem item in RdpResBox.Items)
             {
                 if (item != null && item.Content?.ToString() == Config.RdpResolution)
+                {
                     RdpResBox.SelectedItem = item;
+                    break;
+                }
             }
             if (RdpResBox.SelectedItem == null) RdpResBox.SelectedIndex = 0;
 
@@ -228,14 +243,15 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             TermScrollbackBox.Value = 10000;
 
             SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview);
+            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
+            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
 
             RdpResBox.SelectedIndex = 0;
             RdpAudioCheck.IsChecked = true;
             RdpClipboardCheck.IsChecked = true;
             RdpCertCheck.IsChecked = true;
         }
+
         _jumpHosts = new ObservableCollection<JumpHost>(Config.JumpHosts ?? new());
         JumpHostsList.ItemsSource = _jumpHosts;
     }
@@ -243,7 +259,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     public Task<bool> ShowModalAsync()
     {
         _tcs = new TaskCompletionSource<bool>();
-        this.Closed += (s, e) => _tcs.TrySetResult(false);
+        this.Closed += (s, e) => _tcs.TrySetResult(Saved);
         this.Activate();
         return _tcs.Task;
     }
@@ -284,22 +300,19 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private async void BrowseLogPath_Click(object sender, RoutedEventArgs e)
     {
-        // Use a FileSavePicker so the user can define a file name AND a folder
         var picker = new Windows.Storage.Pickers.FileSavePicker();
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 
         picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
 
-        // If there's already a path, suggest its file name. Otherwise, suggest a default.
         string currentPath = LogPathTextBox.Text;
         picker.SuggestedFileName = string.IsNullOrWhiteSpace(currentPath)
             ? "session.log"
-            : System.IO.Path.GetFileName(currentPath);
+            : Path.GetFileName(currentPath);
 
-        // Allow standard text/log extensions
-        picker.FileTypeChoices.Add("Log Files", new List<string>() { ".log" });
-        picker.FileTypeChoices.Add("Text Files", new List<string>() { ".txt" });
+        picker.FileTypeChoices.Add("Log Files", new List<string> { ".log" });
+        picker.FileTypeChoices.Add("Text Files", new List<string> { ".txt" });
 
         var file = await picker.PickSaveFileAsync();
         if (file != null)
@@ -324,10 +337,11 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private async void BrowseRdpDrive_Click(object sender, RoutedEventArgs e)
     {
-        // 1. Build a descriptive list of all drives (Key = "C:", Value = "Windows (C:)")
+        if (_isDialogOpen || this.Content?.XamlRoot == null) return;
+
         var driveOptions = new Dictionary<string, string>();
 
-        foreach (var d in System.IO.DriveInfo.GetDrives())
+        foreach (var d in DriveInfo.GetDrives())
         {
             try
             {
@@ -335,28 +349,24 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                 string label = "Local Disk";
                 if (d.IsReady && !string.IsNullOrWhiteSpace(d.VolumeLabel)) label = d.VolumeLabel;
 
-                if (d.DriveType != System.IO.DriveType.Network) driveOptions[letter] = $"{label} ({letter})";
+                if (d.DriveType != DriveType.Network) driveOptions[letter] = $"{label} ({letter})";
             }
             catch { }
         }
 
         try
         {
-            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Network"))
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Network");
+            if (key != null)
             {
-                if (key != null)
+                foreach (var subKeyName in key.GetSubKeyNames())
                 {
-                    foreach (var subKeyName in key.GetSubKeyNames())
+                    using var subKey = key.OpenSubKey(subKeyName);
+                    string remotePath = subKey?.GetValue("RemotePath")?.ToString() ?? "";
+                    if (!string.IsNullOrEmpty(remotePath))
                     {
-                        using (var subKey = key.OpenSubKey(subKeyName))
-                        {
-                            string remotePath = subKey?.GetValue("RemotePath")?.ToString() ?? "";
-                            if (!string.IsNullOrEmpty(remotePath))
-                            {
-                                string letter = $"{subKeyName.ToUpper()}:";
-                                driveOptions[letter] = $"{remotePath} ({letter})";
-                            }
-                        }
+                        string letter = $"{subKeyName.ToUpperInvariant()}:";
+                        driveOptions[letter] = $"{remotePath} ({letter})";
                     }
                 }
             }
@@ -369,24 +379,20 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             if (!driveOptions.ContainsKey(letter)) driveOptions[letter] = $"Mapped Drive ({letter})";
         }
 
-        // 2. Parse what is currently in the textbox so we can pre-check the boxes
-        var currentSelection = RdpDrivePathBox.Text
+        var currentSelection = (RdpDrivePathBox.Text ?? "")
             .Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(d => d.Trim())
             .ToList();
 
-        // 3. Build a native WinUI TreeView to mimic the mstsc.exe layout
         var treeView = new TreeView
         {
             SelectionMode = TreeViewSelectionMode.Multiple,
             CanDragItems = false
         };
 
-        // Create the Parent "Drives" Node
         var drivesRoot = new TreeViewNode { Content = "Drives", IsExpanded = true };
         treeView.RootNodes.Add(drivesRoot);
 
-        // We use a dictionary to remember which tree node corresponds to which drive letter
         var nodeMapping = new Dictionary<TreeViewNode, string>();
 
         foreach (var kvp in driveOptions.OrderBy(k => k.Key))
@@ -401,7 +407,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             }
         }
 
-        // Add the "Drives that I plug in later" node
         var plugInLaterNode = new TreeViewNode { Content = "Drives that I plug in later" };
         nodeMapping[plugInLaterNode] = "*";
         drivesRoot.Children.Add(plugInLaterNode);
@@ -418,7 +423,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             Margin = new Thickness(0, 10, 0, 0)
         };
 
-        // 4. Create and show the ContentDialog
         var dialog = new ContentDialog
         {
             Title = "Local devices and resources",
@@ -429,15 +433,20 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             XamlRoot = this.Content.XamlRoot
         };
 
-        var result = await dialog.ShowAsync();
+        _isDialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
 
-        // 5. If the user clicks OK, gather the checked child nodes
         if (result == ContentDialogResult.Primary)
         {
             var selectedDrives = new List<string>();
-
-            // When a parent node (like "Drives") is fully checked, WinUI includes it in SelectedNodes. 
-            // We only care about the child nodes that map to our drive letters.
             foreach (var selectedNode in treeView.SelectedNodes)
             {
                 if (nodeMapping.TryGetValue(selectedNode, out string? driveValue))
@@ -446,33 +455,41 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                 }
             }
 
-            // Remove duplicates and combine to string
             RdpDrivePathBox.Text = string.Join(";", selectedDrives.Distinct());
         }
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(NameBox.Text) || string.IsNullOrWhiteSpace(HostBox.Text))
+        if (string.IsNullOrWhiteSpace(NameBox.Text))
         {
+            NavView.SelectedItem = NavView.MenuItems[0];
+            NameBox.Focus(FocusState.Programmatic);
             return;
         }
 
-        Config.Name = NameBox.Text;
-        Config.Host = HostBox.Text;
-        if (int.TryParse(PortBox.Text, out int p)) Config.Port = p;
+        if (string.IsNullOrWhiteSpace(HostBox.Text))
+        {
+            NavView.SelectedItem = NavView.MenuItems[0];
+            HostBox.Focus(FocusState.Programmatic);
+            return;
+        }
 
-        Config.Folder = FolderBox.SelectedItem?.ToString() ?? FolderBox.Text;
-        Config.User = UserBox.Text;
+        Config.Name = NameBox.Text.Trim();
+        Config.Host = HostBox.Text.Trim();
+        Config.Port = int.TryParse(PortBox.Text, out int p) && p is > 0 and <= 65535 ? p : 22;
+
+        Config.Folder = (FolderBox.SelectedItem?.ToString() ?? FolderBox.Text ?? "").Trim();
+        Config.User = UserBox.Text.Trim();
         Config.Password = PassBox.Password.ToSecureString();
-        Config.KeyFile = KeyFileBox.Text;
+        Config.KeyFile = KeyFileBox.Text.Trim();
 
         if (AuthMethodBox.SelectedItem is ComboBoxItem item)
             Config.AuthMethod = item.Content?.ToString() ?? "password";
 
         // Terminal Logging
         Config.LoggingEnabled = EnableLoggingSwitch.IsOn;
-        Config.LogPath = LogPathTextBox.Text;
+        Config.LogPath = LogPathTextBox.Text.Trim();
         Config.LogMode = AppendRadio.IsChecked == true ? "append" : "overwrite";
         Config.AppendDataToLog = AppendDataCheck.IsChecked == true;
         Config.LogConnectString = LogConnectBox.Text;
@@ -487,7 +504,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
         // Terminal Startup Command
         Config.StartupCmdEnabled = StartupCmdCheck.IsChecked == true;
-        Config.StartupCmdPath = StartupCmdPathBox.Text;
+        Config.StartupCmdPath = StartupCmdPathBox.Text.Trim();
 
         if (Config.StartupCmdEnabled && !string.IsNullOrWhiteSpace(Config.StartupCmdPath) && File.Exists(Config.StartupCmdPath))
         {
@@ -499,25 +516,30 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             }
             catch
             {
-                // If the file is temporarily locked by another program, fail gracefully
                 Config.StartupCmdHash = null;
             }
         }
         else
         {
-            Config.StartupCmdHash = null; // Clear hash if disabled or file removed
+            Config.StartupCmdHash = null;
         }
 
         // Login Actions
         Config.LoginActions = new List<LoginActionStep>(LoginActions);
 
         // Appearance
-        string finalFont = GetComboValue(TermFontBox, "Consolas");
-        string finalSize = GetComboValue(TermFontSizeBox, "16");
-        Config.TermFont = $"{finalFont.Trim()} {finalSize.Trim()}";
-        Config.TermForeground = TermFgBox.Text;
-        Config.TermBackground = TermBgBox.Text;
-        Config.TermScrollback = double.IsNaN(TermScrollbackBox.Value) ? 10000 : (int)TermScrollbackBox.Value;
+        string finalFont = GetComboValue(TermFontBox, "Consolas").Trim();
+        if (string.IsNullOrWhiteSpace(finalFont)) finalFont = "Consolas";
+
+        string rawSize = GetComboValue(TermFontSizeBox, "16").Trim();
+        double validSize = double.TryParse(rawSize, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedFontSize) && parsedFontSize >= 6 && parsedFontSize <= 144
+            ? parsedFontSize
+            : 16;
+
+        Config.TermFont = $"{finalFont} {validSize.ToString(CultureInfo.InvariantCulture)}";
+        Config.TermForeground = string.IsNullOrWhiteSpace(TermFgBox.Text) ? "#000000" : TermFgBox.Text.Trim();
+        Config.TermBackground = string.IsNullOrWhiteSpace(TermBgBox.Text) ? "#FFFFDD" : TermBgBox.Text.Trim();
+        Config.TermScrollback = double.IsNaN(TermScrollbackBox.Value) ? 10000 : Math.Clamp((int)TermScrollbackBox.Value, 100, 1_000_000);
         Config.TermPalette = (PaletteBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "None";
 
         // Port Forward
@@ -525,13 +547,13 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
         // RDP
         Config.RdpEnabled = RdpEnabledSwitch.IsOn;
-        if (int.TryParse(RdpPortBox.Text, out int rdpPort)) Config.RdpPort = rdpPort;
+        Config.RdpPort = int.TryParse(RdpPortBox.Text, out int rdpPort) && rdpPort is > 0 and <= 65535 ? rdpPort : 3389;
         Config.RdpResolution = (RdpResBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Full Screen";
         Config.RdpAudio = RdpAudioCheck.IsChecked == true;
         Config.RdpClipboard = RdpClipboardCheck.IsChecked == true;
         Config.RdpIgnoreCert = RdpCertCheck.IsChecked == true;
         Config.RdpRedirectDrive = RdpDriveCheck.IsChecked == true;
-        Config.RdpDrivePath = RdpDrivePathBox.Text;
+        Config.RdpDrivePath = RdpDrivePathBox.Text.Trim();
         Config.JumpHosts = new List<JumpHost>(_jumpHosts);
 
         Saved = true;
@@ -602,8 +624,10 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private async Task<bool> ShowLoginActionEditorAsync(string title, LoginActionStep step)
     {
-        var expectBox = new TextBox { Text = step.Expect, Header = "Expect"};
-        var sendBox = new TextBox { Text = step.Send, Header = "Send"};
+        if (_isDialogOpen || this.Content?.XamlRoot == null) return false;
+
+        var expectBox = new TextBox { Text = step.Expect, Header = "Expect" };
+        var sendBox = new TextBox { Text = step.Send, Header = "Send" };
         var timeoutBox = new NumberBox { Value = step.Timeout, Header = "Timeout (seconds)", Minimum = 1, Maximum = 300, HorizontalAlignment = HorizontalAlignment.Stretch };
 
         var contentPanel = new StackPanel
@@ -628,11 +652,21 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             XamlRoot = this.Content.XamlRoot
         };
 
-        var result = await dialog.ShowAsync();
+        _isDialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+
         if (result == ContentDialogResult.Primary)
         {
             step.Expect = expectBox.Text.Trim();
-            step.Send = sendBox.Text; // Keeping original formatting for passwords or spaces
+            step.Send = sendBox.Text; // Keep original formatting for passwords or spaces
             step.Timeout = double.IsNaN(timeoutBox.Value) ? 5 : (int)timeoutBox.Value;
             return true;
         }
@@ -658,26 +692,31 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         if (ColorSchemeBox.SelectedItem is ComboBoxItem item && item.Content != null)
         {
             _isColorUpdating = true;
-            string scheme = item.Content.ToString() ?? "";
-
-            switch (scheme)
+            try
             {
-                case "Black on light yellow":
-                    TermFgBox.Text = "#000000"; TermBgBox.Text = "#FFFFDD"; break;
-                case "Black on white":
-                    TermFgBox.Text = "#000000"; TermBgBox.Text = "#FFFFFF"; break;
-                case "Gray on black":
-                    TermFgBox.Text = "#AAAAAA"; TermBgBox.Text = "#000000"; break;
-                case "Green on black":
-                    TermFgBox.Text = "#00FF00"; TermBgBox.Text = "#000000"; break;
-                case "White on black":
-                    TermFgBox.Text = "#FFFFFF"; TermBgBox.Text = "#000000"; break;
+                string scheme = item.Content.ToString() ?? "";
+
+                switch (scheme)
+                {
+                    case "Black on light yellow":
+                        TermFgBox.Text = "#000000"; TermBgBox.Text = "#FFFFDD"; break;
+                    case "Black on white":
+                        TermFgBox.Text = "#000000"; TermBgBox.Text = "#FFFFFF"; break;
+                    case "Gray on black":
+                        TermFgBox.Text = "#AAAAAA"; TermBgBox.Text = "#000000"; break;
+                    case "Green on black":
+                        TermFgBox.Text = "#00FF00"; TermBgBox.Text = "#000000"; break;
+                    case "White on black":
+                        TermFgBox.Text = "#FFFFFF"; TermBgBox.Text = "#000000"; break;
+                }
+
+                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
+                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
             }
-
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview);
-
-            _isColorUpdating = false;
+            finally
+            {
+                _isColorUpdating = false;
+            }
         }
     }
 
@@ -685,23 +724,23 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     {
         if (sender is TextBox tb)
         {
-            if (tb.Equals(TermFgBox)) UpdateColorPreview(TermFgBox.Text, TermFgPreview);
-            if (tb.Equals(TermBgBox)) UpdateColorPreview(TermBgBox.Text, TermBgPreview);
+            if (tb.Equals(TermFgBox)) UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
+            if (tb.Equals(TermBgBox)) UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
 
             if (!_isColorUpdating && ColorSchemeBox.SelectedIndex != 5 && tb.FocusState != FocusState.Unfocused)
             {
                 _isColorUpdating = true;
-                ColorSchemeBox.SelectedIndex = 5;
-                _isColorUpdating = false;
+                try { ColorSchemeBox.SelectedIndex = 5; }
+                finally { _isColorUpdating = false; }
             }
         }
     }
 
-    private void UpdateColorPreview(string hex, Microsoft.UI.Xaml.Shapes.Rectangle preview)
+    private static void UpdateColorPreview(string hex, Microsoft.UI.Xaml.Shapes.Rectangle preview, ColorPicker? picker = null)
     {
         try
         {
-            if (!string.IsNullOrWhiteSpace(hex) && hex.StartsWith("#"))
+            if (!string.IsNullOrWhiteSpace(hex) && hex.StartsWith('#'))
             {
                 hex = hex.TrimStart('#');
                 byte a = 255;
@@ -709,7 +748,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
                 if (hex.Length == 8)
                 {
-                    a = Convert.ToByte(hex.Substring(0, 2), 16);
+                    a = Convert.ToByte(hex[..2], 16);
                     offset = 2;
                 }
 
@@ -719,7 +758,12 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                     byte g = Convert.ToByte(hex.Substring(offset + 2, 2), 16);
                     byte b = Convert.ToByte(hex.Substring(offset + 4, 2), 16);
 
-                    preview.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(a, r, g, b));
+                    var color = Windows.UI.Color.FromArgb(a, r, g, b);
+                    preview.Fill = new SolidColorBrush(color);
+                    if (picker != null && picker.Color != color)
+                    {
+                        picker.Color = color;
+                    }
                 }
             }
         }
@@ -728,14 +772,36 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private void TermFgPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        TermFgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
-        if (!_isColorUpdating) ColorSchemeBox.SelectedIndex = 5;
+        if (_isColorUpdating) return;
+
+        _isColorUpdating = true;
+        try
+        {
+            TermFgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
+            UpdateColorPreview(TermFgBox.Text, TermFgPreview);
+            ColorSchemeBox.SelectedIndex = 5;
+        }
+        finally
+        {
+            _isColorUpdating = false;
+        }
     }
 
     private void TermBgPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        TermBgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
-        if (!_isColorUpdating) ColorSchemeBox.SelectedIndex = 5;
+        if (_isColorUpdating) return;
+
+        _isColorUpdating = true;
+        try
+        {
+            TermBgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
+            UpdateColorPreview(TermBgBox.Text, TermBgPreview);
+            ColorSchemeBox.SelectedIndex = 5;
+        }
+        finally
+        {
+            _isColorUpdating = false;
+        }
     }
 
     private void ResetAppearance_Click(object sender, RoutedEventArgs e)
@@ -743,53 +809,69 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         var localSettings = new Services.UnpackagedSettings();
 
         _isColorUpdating = true;
-
-        PaletteBox.SelectedIndex = (int)(localSettings.Values["GlobalDefaultPalette"] ?? 0);
-        ColorSchemeBox.SelectedIndex = (int)(localSettings.Values["GlobalDefaultScheme"] ?? 0);
-
-        TermFgBox.Text = localSettings.Values["GlobalDefaultFg"] as string ?? "#000000";
-        TermBgBox.Text = localSettings.Values["GlobalDefaultBg"] as string ?? "#FFFFDD";
-
-        string globalFont = localSettings.Values["GlobalDefaultFont"] as string ?? "Consolas 16";
-        int lastSpaceGlobal = globalFont.LastIndexOf(' ');
-        string globalFontName = lastSpaceGlobal > 0 ? globalFont.Substring(0, lastSpaceGlobal).Trim() : globalFont;
-        double globalFontSize = 16;
-
-        if (lastSpaceGlobal > 0 && double.TryParse(globalFont.Substring(lastSpaceGlobal + 1), out double parsedGlobalSize))
+        try
         {
-            globalFontSize = parsedGlobalSize;
+            int paletteIdx = Convert.ToInt32(localSettings.Values["GlobalDefaultPalette"] ?? 0);
+            PaletteBox.SelectedIndex = Math.Clamp(paletteIdx, 0, PaletteBox.Items.Count - 1);
+
+            int schemeIdx = Convert.ToInt32(localSettings.Values["GlobalDefaultScheme"] ?? 0);
+            ColorSchemeBox.SelectedIndex = Math.Clamp(schemeIdx, 0, ColorSchemeBox.Items.Count - 1);
+
+            TermFgBox.Text = localSettings.Values["GlobalDefaultFg"] as string ?? "#000000";
+            TermBgBox.Text = localSettings.Values["GlobalDefaultBg"] as string ?? "#FFFFDD";
+
+            string globalFont = localSettings.Values["GlobalDefaultFont"] as string ?? "Consolas 16";
+            int lastSpaceGlobal = globalFont.LastIndexOf(' ');
+            string globalFontName = lastSpaceGlobal > 0 ? globalFont[..lastSpaceGlobal].Trim() : globalFont.Trim();
+            double globalFontSize = 16;
+
+            if (lastSpaceGlobal > 0 &&
+                double.TryParse(globalFont[(lastSpaceGlobal + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedGlobalSize) &&
+                parsedGlobalSize >= 6 && parsedGlobalSize <= 144)
+            {
+                globalFontSize = parsedGlobalSize;
+            }
+
+            SetComboValue(TermFontBox, string.IsNullOrWhiteSpace(globalFontName) ? "Consolas" : globalFontName);
+            SetComboValue(TermFontSizeBox, globalFontSize.ToString(CultureInfo.InvariantCulture));
+
+            double scrollback = Convert.ToDouble(localSettings.Values["GlobalDefaultScrollback"] ?? 10000.0);
+            TermScrollbackBox.Value = double.IsNaN(scrollback) ? 10000.0 : Math.Clamp(scrollback, 100, 1_000_000);
+
+            string? globalLog = localSettings.Values["GlobalDefaultLogPath"] as string;
+            if (!string.IsNullOrWhiteSpace(globalLog))
+            {
+                LogPathTextBox.Text = globalLog;
+            }
+
+            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
+            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
         }
-
-        SetComboValue(TermFontBox, globalFontName);
-        SetComboValue(TermFontSizeBox, globalFontSize.ToString());
-
-        TermScrollbackBox.Value = (double)(localSettings.Values["GlobalDefaultScrollback"] ?? 10000.0);
-
-        string? globalLog = localSettings.Values["GlobalDefaultLogPath"] as string;
-        if (!string.IsNullOrWhiteSpace(globalLog))
+        finally
         {
-            LogPathTextBox.Text = globalLog;
+            _isColorUpdating = false;
         }
-
-        _isColorUpdating = false;
-
-        UpdateColorPreview(TermFgBox.Text, TermFgPreview);
-        UpdateColorPreview(TermBgBox.Text, TermBgPreview);
     }
 
     private void SyncSchemeDropdown(string fg, string bg)
     {
         _isColorUpdating = true;
-        string fgUpper = fg?.ToUpper() ?? "";
-        string bgUpper = bg?.ToUpper() ?? "";
+        try
+        {
+            string fgUpper = fg?.ToUpperInvariant() ?? "";
+            string bgUpper = bg?.ToUpperInvariant() ?? "";
 
-        if (fgUpper == "#000000" && bgUpper == "#FFFFDD") ColorSchemeBox.SelectedIndex = 0;
-        else if (fgUpper == "#000000" && bgUpper == "#FFFFFF") ColorSchemeBox.SelectedIndex = 1;
-        else if (fgUpper == "#AAAAAA" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 2;
-        else if (fgUpper == "#00FF00" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 3;
-        else if (fgUpper == "#FFFFFF" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 4;
-        else ColorSchemeBox.SelectedIndex = 5;
-        _isColorUpdating = false;
+            if (fgUpper == "#000000" && bgUpper == "#FFFFDD") ColorSchemeBox.SelectedIndex = 0;
+            else if (fgUpper == "#000000" && bgUpper == "#FFFFFF") ColorSchemeBox.SelectedIndex = 1;
+            else if (fgUpper == "#AAAAAA" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 2;
+            else if (fgUpper == "#00FF00" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 3;
+            else if (fgUpper == "#FFFFFF" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 4;
+            else ColorSchemeBox.SelectedIndex = 5;
+        }
+        finally
+        {
+            _isColorUpdating = false;
+        }
     }
 
     // --- POPUP DIALOG PORT FORWARDING HANDLERS ---
@@ -828,6 +910,8 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private async Task<bool> ShowPortForwardEditorAsync(string title, PortForwardRule rule)
     {
+        if (_isDialogOpen || this.Content?.XamlRoot == null) return false;
+
         var nameBox = new TextBox { Text = rule.Name, Header = "Rule Name" };
         var typeBox = new ComboBox
         {
@@ -864,14 +948,24 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             XamlRoot = this.Content.XamlRoot
         };
 
-        var result = await dialog.ShowAsync();
+        _isDialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+
         if (result == ContentDialogResult.Primary)
         {
             rule.Name = nameBox.Text.Trim();
             rule.Type = typeBox.SelectedItem?.ToString() ?? "Local";
-            if (int.TryParse(sourcePortBox.Text, out int sp)) rule.SourcePort = sp;
+            if (int.TryParse(sourcePortBox.Text, out int sp) && sp is > 0 and <= 65535) rule.SourcePort = sp;
             rule.DestinationHost = destHostBox.Text.Trim();
-            if (int.TryParse(destPortBox.Text, out int dp)) rule.DestinationPort = dp;
+            if (int.TryParse(destPortBox.Text, out int dp) && dp is > 0 and <= 65535) rule.DestinationPort = dp;
             return true;
         }
         return false;
@@ -879,30 +973,41 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private async Task ShowAlertAsync(string title, string message)
     {
-        var dialog = new ContentDialog
+        if (_isDialogOpen || this.Content?.XamlRoot == null) return;
+
+        _isDialogOpen = true;
+        try
         {
-            Title = title,
-            Content = message,
-            CloseButtonText = "OK",
-            XamlRoot = this.Content.XamlRoot
-        };
-        await dialog.ShowAsync();
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                Content = message,
+                CloseButtonText = "OK",
+                XamlRoot = this.Content.XamlRoot
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
     }
 
-    private string GetComboValue(ComboBox cb, string fallback)
+    private static string GetComboValue(ComboBox cb, string fallback)
     {
+        if (cb.IsEditable && !string.IsNullOrWhiteSpace(cb.Text)) return cb.Text;
         if (cb.SelectedItem is ComboBoxItem item) return item.Content?.ToString() ?? fallback;
         if (cb.SelectedItem != null) return cb.SelectedItem.ToString() ?? fallback;
         if (!string.IsNullOrWhiteSpace(cb.Text)) return cb.Text;
         return fallback;
     }
 
-    private void SetComboValue(ComboBox cb, string targetValue)
+    private static void SetComboValue(ComboBox cb, string targetValue)
     {
         foreach (var item in cb.Items)
         {
             string itemStr = (item as ComboBoxItem)?.Content?.ToString() ?? item?.ToString() ?? "";
-            if (itemStr == targetValue)
+            if (string.Equals(itemStr, targetValue, StringComparison.OrdinalIgnoreCase))
             {
                 cb.SelectedItem = item;
                 return;
@@ -930,7 +1035,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             return;
         }
 
-        // Clone the object in case they cancel
         var editHost = new JumpHost
         {
             Host = selectedHost.Host,
@@ -977,8 +1081,10 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     private async Task<bool> ShowJumpHostDialogAsync(string title, JumpHost host)
     {
+        if (_isDialogOpen || this.Content?.XamlRoot == null) return false;
+
         var hostBox = new TextBox { Text = host.Host, Width = 250 };
-        var portBox = new NumberBox { Value = host.Port, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
+        var portBox = new NumberBox { Value = host.Port > 0 ? host.Port : 22, Minimum = 1, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
         var userBox = new TextBox { Text = host.User, Width = 250 };
         var passBox = new PasswordBox { Password = host.Password.ToPlainString(), Width = 250 };
 
@@ -995,8 +1101,8 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             Grid.SetColumn(txt, 0);
             grid.Children.Add(txt);
 
-            Grid.SetRow(input as FrameworkElement, row);
-            Grid.SetColumn(input as FrameworkElement, 1);
+            Grid.SetRow((FrameworkElement)input, row);
+            Grid.SetColumn((FrameworkElement)input, 1);
             grid.Children.Add(input);
         }
 
@@ -1015,9 +1121,29 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             XamlRoot = this.Content.XamlRoot
         };
 
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            if (string.IsNullOrWhiteSpace(hostBox.Text))
+            {
+                args.Cancel = true;
+                hostBox.Focus(FocusState.Programmatic);
+            }
+        };
+
         hostBox.Loaded += (s, ev) => hostBox.Focus(FocusState.Programmatic);
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        _isDialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+
+        if (result == ContentDialogResult.Primary)
         {
             host.Host = hostBox.Text.Trim();
             host.Port = double.IsNaN(portBox.Value) ? 22 : (int)portBox.Value;
@@ -1027,7 +1153,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         }
         return false;
     }
-    private bool _isUpdatingAntiIdle = false;
 
     #region Windows System Font Enumeration (DirectWrite)
 
@@ -1043,7 +1168,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             {
                 factory.GetSystemFontCollection(out IDWriteFontCollection collection, false);
                 uint count = collection.GetFontFamilyCount();
-                string userLocale = System.Globalization.CultureInfo.CurrentUICulture.Name;
+                string userLocale = CultureInfo.CurrentUICulture.Name;
 
                 for (uint i = 0; i < count; i++)
                 {
@@ -1064,7 +1189,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                     names.GetString(nameIndex, sb, length + 1);
 
                     string fontName = sb.ToString();
-                    if (!string.IsNullOrWhiteSpace(fontName) && !fontName.StartsWith("@"))
+                    if (!string.IsNullOrWhiteSpace(fontName) && !fontName.StartsWith('@'))
                     {
                         fonts.Add(fontName);
                     }
@@ -1073,7 +1198,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         }
         catch
         {
-            // Fallback if DirectWrite enumeration fails
             fonts.Add("Cascadia Code");
             fonts.Add("Cascadia Mono");
             fonts.Add("Consolas");
@@ -1116,13 +1240,10 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     [System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDWriteFontFamily
     {
-        // IDWriteFontList base vtable slots
         int GetFontCollection(out IDWriteFontCollection fontCollection);
         [System.Runtime.InteropServices.PreserveSig]
         uint GetFontCount();
         int GetFont(uint index, out IntPtr font);
-
-        // IDWriteFontFamily slot
         int GetFamilyNames(out IDWriteLocalizedStrings names);
     }
 
@@ -1177,7 +1298,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             bool sendString = AntiIdleCheck.IsChecked == true;
             bool useNoOp = AntiIdleNoOpCheck.IsChecked == true;
 
-            // Keep both checkboxes clickable while visually greying out the inactive one
             AntiIdleCheck.IsEnabled = true;
             AntiIdleCheck.Opacity = useNoOp ? 0.45 : 1.0;
 

@@ -1,12 +1,8 @@
+using ScarpaConnectionManager.Models;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Security.Cryptography;
 using System.Text;
-using ScarpaConnectionManager.Models;
 
 namespace ScarpaConnectionManager.Services;
 
@@ -16,29 +12,98 @@ namespace ScarpaConnectionManager.Services;
 /// </summary>
 public static class CredentialVault
 {
-    private static string File_ => Path.Combine(AppPaths.DataDir, "master.dpapi");
+    private static readonly object _lock = new();
+    private static readonly byte[] AppEntropy = Encoding.UTF8.GetBytes("ScarpaConnectionManager.MasterVault.v1");
+
+    private static string VaultFile => Path.Combine(AppPaths.DataDir, "master.dpapi");
 
     public static string? Get()
     {
-        try
+        lock (_lock)
         {
-            if (!File.Exists(File_)) return null;
-            var blob = File.ReadAllBytes(File_);
-            var plain = ProtectedData.Unprotect(blob, null, DataProtectionScope.CurrentUser);
-            return Encoding.UTF8.GetString(plain);
+            byte[]? plain = null;
+            try
+            {
+                if (!File.Exists(VaultFile)) return null;
+                byte[] blob = File.ReadAllBytes(VaultFile);
+
+                try
+                {
+                    plain = ProtectedData.Unprotect(blob, AppEntropy, DataProtectionScope.CurrentUser);
+                }
+                catch (CryptographicException)
+                {
+                    // Migrate legacy blob saved with null entropy
+                    plain = ProtectedData.Unprotect(blob, null, DataProtectionScope.CurrentUser);
+                    string migrated = Encoding.UTF8.GetString(plain);
+                    if (!string.IsNullOrEmpty(migrated))
+                        WriteProtectedBlob(plain);
+                    return string.IsNullOrEmpty(migrated) ? null : migrated;
+                }
+
+                if (plain.Length == 0) return null;
+                return Encoding.UTF8.GetString(plain);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (plain != null) CryptographicOperations.ZeroMemory(plain);
+            }
         }
-        catch { return null; }
     }
 
     public static void Set(string passphrase)
     {
-        AppPaths.EnsureDirectories();
-        var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(passphrase), null, DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(File_, blob);
+        if (string.IsNullOrEmpty(passphrase))
+        {
+            Clear();
+            return;
+        }
+
+        lock (_lock)
+        {
+            byte[] plainBytes = Encoding.UTF8.GetBytes(passphrase);
+            try
+            {
+                WriteProtectedBlob(plainBytes);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plainBytes);
+            }
+        }
     }
 
     public static void Clear()
     {
-        try { if (File.Exists(File_)) File.Delete(File_); } catch { }
+        lock (_lock)
+        {
+            try
+            {
+                if (File.Exists(VaultFile)) File.Delete(VaultFile);
+            }
+            catch { }
+        }
+    }
+
+    private static void WriteProtectedBlob(byte[] plainBytes)
+    {
+        AppPaths.EnsureDirectories();
+        byte[] blob = ProtectedData.Protect(plainBytes, AppEntropy, DataProtectionScope.CurrentUser);
+
+        string tempFile = Path.Combine(AppPaths.DataDir, $"master_{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllBytes(tempFile, blob);
+            File.Move(tempFile, VaultFile, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+            throw;
+        }
     }
 }

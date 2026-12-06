@@ -58,51 +58,79 @@ public sealed partial class SshSessionWindow : Window
 
     private async Task InitializeSessionAsync()
     {
-        ServerConfig targetConfig = _initialConfig;
-
-        if (_jumpTunnel == null && _allServers != null)
+        try
         {
-            var (routedConfig, tunnel, errorMessage) = await JumpServerService.TryPrepareConnectionAsync(
-                _initialConfig,
-                _allServers,
-                PromptForJumpSecret,
-                _connectCts.Token);
+            ServerConfig targetConfig = _initialConfig;
 
-            if (_isClosed)
+            if (_jumpTunnel == null && _allServers != null)
             {
-                tunnel?.Dispose();
-                return;
+                var (routedConfig, tunnel, errorMessage) = await JumpServerService.TryPrepareConnectionAsync(
+                    _initialConfig,
+                    _allServers,
+                    PromptForJumpSecret,
+                    _connectCts.Token);
+
+                if (_isClosed)
+                {
+                    tunnel?.Dispose();
+                    return;
+                }
+
+                if (!string.IsNullOrEmpty(errorMessage))
+                {
+                    string failedTitle = $"{_initialConfig.Name} - SSH Terminal (Tunnel Failed)";
+                    AppTitleText.Text = failedTitle;
+                    this.Title = failedTitle;
+
+                    TerminalGrid.Children.Add(new TextBlock
+                    {
+                        Text = $"Jump tunnel failed:\n{errorMessage}",
+                        Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.OrangeRed),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(16)
+                    });
+                    return;
+                }
+
+                targetConfig = routedConfig;
+                _jumpTunnel = tunnel;
             }
 
-            if (!string.IsNullOrEmpty(errorMessage))
+            if (_isClosed)
+                return;
+
+            string connectedTitle = $"{_initialConfig.Name} - SSH Terminal";
+            AppTitleText.Text = connectedTitle;
+            this.Title = connectedTitle;
+
+            _termControl = new TerminalControl(targetConfig, _logPath);
+            TerminalGrid.Children.Add(_termControl);
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed during connection setup
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
             {
-                string failedTitle = $"{_initialConfig.Name} - SSH Terminal (Tunnel Failed)";
+                string failedTitle = $"{_initialConfig.Name} - SSH Terminal (Error)";
                 AppTitleText.Text = failedTitle;
                 this.Title = failedTitle;
 
                 TerminalGrid.Children.Add(new TextBlock
                 {
-                    Text = $"Jump tunnel failed:\n{errorMessage}",
+                    Text = $"Connection error:\n{ex.Message}",
                     Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.OrangeRed),
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(16)
                 });
-                return;
             }
-
-            targetConfig = routedConfig;
-            _jumpTunnel = tunnel;
         }
-
-        if (_isClosed)
-            return;
-
-        string connectedTitle = $"{_initialConfig.Name} - SSH Terminal";
-        AppTitleText.Text = connectedTitle;
-        this.Title = connectedTitle;
-
-        _termControl = new TerminalControl(targetConfig, _logPath);
-        TerminalGrid.Children.Add(_termControl);
+        finally
+        {
+            _connectCts.Dispose();
+        }
     }
 
     private string? PromptForJumpSecret(ServerConfig hop, string promptRequest)
@@ -110,91 +138,147 @@ public sealed partial class SshSessionWindow : Window
         if (_isClosed)
             return null;
 
-        var tcs = new TaskCompletionSource<string?>();
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ContentDialog? activeDialog = null;
+        CancellationTokenRegistration registration = default;
 
-        this.DispatcherQueue.TryEnqueue(async () =>
+        try
         {
-            if (_isClosed || this.Content?.XamlRoot == null)
+            if (_connectCts.IsCancellationRequested)
+                return null;
+
+            registration = _connectCts.Token.Register(() =>
             {
                 tcs.TrySetResult(null);
-                return;
-            }
-
-            try
-            {
-                var passBox = new PasswordBox { PlaceholderText = "Password / Response" };
-                passBox.Loaded += (_, _) => passBox.Focus(FocusState.Programmatic);
-
-                string label = string.IsNullOrWhiteSpace(promptRequest)
-                    ? $"Enter password for {hop.Username}@{hop.Host}:"
-                    : $"{hop.Username}@{hop.Host} — {promptRequest.Trim()}";
-
-                var dialog = new ContentDialog
+                this.DispatcherQueue.TryEnqueue(() =>
                 {
-                    Title = $"Jump Host Authentication ({hop.Host})",
-                    Content = new StackPanel
+                    try { activeDialog?.Hide(); } catch { }
+                });
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+
+        using (registration)
+        {
+            bool enqueued = this.DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (_isClosed || this.Content?.XamlRoot == null)
+                {
+                    tcs.TrySetResult(null);
+                    return;
+                }
+
+                try
+                {
+                    var passBox = new PasswordBox { PlaceholderText = "Password / Response" };
+                    passBox.Loaded += (_, _) => passBox.Focus(FocusState.Programmatic);
+
+                    string label = string.IsNullOrWhiteSpace(promptRequest)
+                        ? $"Enter password for {hop.Username}@{hop.Host}:"
+                        : $"{hop.Username}@{hop.Host} — {promptRequest.Trim()}";
+
+                    var dialog = new ContentDialog
                     {
-                        Spacing = 12,
-                        Children =
+                        Title = $"Jump Host Authentication ({hop.Host})",
+                        Content = new StackPanel
+                        {
+                            Spacing = 12,
+                            Children =
                         {
                             new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
                             passBox
                         }
-                    },
-                    PrimaryButtonText = "OK",
-                    CloseButtonText = "Cancel",
-                    DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = this.Content.XamlRoot
-                };
+                        },
+                        PrimaryButtonText = "OK",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                        XamlRoot = this.Content.XamlRoot
+                    };
 
-                var result = await dialog.ShowAsync();
-                tcs.TrySetResult(result == ContentDialogResult.Primary ? passBox.Password : null);
-            }
-            catch
+                    if (_isClosed)
+                    {
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+
+                    activeDialog = dialog;
+                    var result = await dialog.ShowAsync();
+                    tcs.TrySetResult(result == ContentDialogResult.Primary ? passBox.Password : null);
+                }
+                catch
+                {
+                    tcs.TrySetResult(null);
+                }
+                finally
+                {
+                    activeDialog = null;
+                }
+            });
+
+            if (!enqueued)
             {
                 tcs.TrySetResult(null);
             }
-        });
 
-        return tcs.Task.GetAwaiter().GetResult();
+            return tcs.Task.GetAwaiter().GetResult();
+        }
     }
 
     private void SshSessionWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
-        _connectCts.Cancel();
-        _connectCts.Dispose();
+
+        try
+        {
+            _connectCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed if InitializeSessionAsync completed before the window closed
+        }
+
         _termControl?.CloseSession();
         _jumpTunnel?.Dispose();
     }
 
     private async void EditConfigBtn_Click(object sender, RoutedEventArgs e)
     {
-        var folders = _allServers?.Select(s => s.Folder).Where(f => !string.IsNullOrEmpty(f)).Distinct().ToList() ?? new List<string>();
-
-        var dialog = new ServerDialog(_initialConfig, folders, _initialConfig.Folder);
-
-        if (await dialog.ShowModalAsync() && dialog.Saved)
+        EditConfigBtn.IsEnabled = false;
+        try
         {
-            var json = System.Text.Json.JsonSerializer.Serialize(dialog.Config);
-            var updatedCfg = System.Text.Json.JsonSerializer.Deserialize<ServerConfig>(json);
+            var folders = _allServers?.Select(s => s.Folder)
+                .Where(f => !string.IsNullOrEmpty(f))
+                .Distinct()
+                .ToList() ?? new List<string>();
 
-            if (updatedCfg != null)
+            var dialog = new ServerDialog(_initialConfig, folders, _initialConfig.Folder);
+
+            if (await dialog.ShowModalAsync() && dialog.Saved)
             {
                 foreach (var prop in typeof(ServerConfig).GetProperties())
                 {
-                    if (prop.CanWrite) prop.SetValue(_initialConfig, prop.GetValue(updatedCfg));
+                    if (prop.CanWrite)
+                        prop.SetValue(_initialConfig, prop.GetValue(dialog.Config));
+                }
+
+                string updatedTitle = _termControl != null
+                    ? $"{_initialConfig.Name} - SSH Terminal"
+                    : $"{_initialConfig.Name} - SSH Terminal (Connecting...)";
+                AppTitleText.Text = updatedTitle;
+                this.Title = updatedTitle;
+
+                if (_termControl != null)
+                {
+                    await _termControl.ApplyLiveAppearanceAsync(_initialConfig);
                 }
             }
-
-            string updatedTitle = $"{_initialConfig.Name} - SSH Terminal";
-            AppTitleText.Text = updatedTitle;
-            this.Title = updatedTitle;
-
-            if (_termControl != null)
-            {
-                await _termControl.ApplyLiveAppearanceAsync(_initialConfig);
-            }
+        }
+        finally
+        {
+            EditConfigBtn.IsEnabled = true;
         }
     }
 }

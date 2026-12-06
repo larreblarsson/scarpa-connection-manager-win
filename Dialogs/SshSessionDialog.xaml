@@ -13,7 +13,6 @@
         </Grid.RowDefinitions>
 
         <!-- Custom Title Bar -->
-        <!-- Custom Title Bar -->
         <Grid x:Name="AppTitleBar" Height="32" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -24,18 +23,22 @@
 
             <Image Source="/Assets/scarpa_icon.ico" Width="16" Height="16" Margin="10,0,10,0" VerticalAlignment="Center"/>
 
-            <TextBlock x:Name="AppTitleText" Grid.Column="1" VerticalAlignment="Center" FontSize="12" Margin="0,0,0,0"/>
+            <TextBlock x:Name="AppTitleText"
+                       Grid.Column="1"
+                       VerticalAlignment="Center"
+                       FontSize="12"
+                       Margin="0,0,8,0"
+                       TextTrimming="CharacterEllipsis"/>
 
             <!-- Edit Settings Button -->
-            <!-- We added Padding="0" and Width="46" to stop the button from clipping its own icon -->
-            <Button x:Name="EditConfigBtn" Grid.Column="2" Background="Transparent" BorderThickness="0" 
-                    Width="46" Height="32" Padding="0" Click="EditConfigBtn_Click" 
+            <Button x:Name="EditConfigBtn" Grid.Column="2" Background="Transparent" BorderThickness="0"
+                    Width="46" Height="32" Padding="0" Click="EditConfigBtn_Click"
                     ToolTipService.ToolTip="Edit Session Settings">
                 <SymbolIcon Symbol="Setting" />
             </Button>
 
             <!-- System Buttons Padding (Minimize, Maximize, Close) -->
-            <Grid x:Name="RightPaddingGrid" Grid.Column="3" MinWidth="140"/>
+            <Grid x:Name="RightPaddingGrid" Grid.Column="3"/>
         </Grid>
 
         <!-- Terminal Container -->

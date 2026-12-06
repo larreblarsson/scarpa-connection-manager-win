@@ -9,7 +9,6 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Wrapped the content in a ScrollViewer in case the user shrinks the window -->
         <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
             <Grid RowSpacing="16" ColumnSpacing="12" MaxWidth="450" Margin="24">
                 <Grid.ColumnDefinitions>
@@ -58,7 +57,6 @@
                         </Flyout>
                     </Button.Flyout>
                 </Button>
-                <!-- The TextBox is kept invisible so we don't break our background logic! -->
                 <TextBox x:Name="TermFgBox" Visibility="Collapsed" TextChanged="ColorBox_TextChanged" />
 
                 <!-- Background color -->
@@ -83,12 +81,12 @@
                         <ColumnDefinition Width="90" />
                     </Grid.ColumnDefinitions>
                     <ComboBox x:Name="DefaultFontBox"
-                      Grid.Column="0"
-                      HorizontalAlignment="Stretch"
-                      IsEditable="True"
-                      MaxDropDownHeight="360"
-                      ToolTipService.ToolTip="Select or type a font" />
-                    
+                              Grid.Column="0"
+                              HorizontalAlignment="Stretch"
+                              IsEditable="True"
+                              MaxDropDownHeight="360"
+                              ToolTipService.ToolTip="Select or type a font" />
+
                     <ComboBox x:Name="TermFontSizeBox" Grid.Column="1" HorizontalAlignment="Stretch" IsEditable="True" ToolTipService.ToolTip="Font Size">
                         <x:String>8</x:String>
                         <x:String>9</x:String>
@@ -111,7 +109,7 @@
 
                 <!-- Default Buffer Lines -->
                 <TextBlock Text="Default Buffer Lines:" Grid.Row="5" Grid.Column="0" VerticalAlignment="Center" />
-                <NumberBox x:Name="TermScrollbackBox" Grid.Row="5" Grid.Column="1" SpinButtonPlacementMode="Inline" />
+                <NumberBox x:Name="TermScrollbackBox" Grid.Row="5" Grid.Column="1" Minimum="100" Maximum="1000000" SpinButtonPlacementMode="Inline" />
 
                 <!-- Default Log Folder -->
                 <TextBlock Text="Default Log Folder:" Grid.Row="6" Grid.Column="0" VerticalAlignment="Center" />
@@ -128,7 +126,7 @@
             </Grid>
         </ScrollViewer>
 
-        <!-- New Action Buttons attached to the Window -->
+        <!-- Action Buttons attached to the Window -->
         <Border Grid.Row="1" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="24,16" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
                 <Button Content="OK" Style="{ThemeResource AccentButtonStyle}" Click="Save_Click" Width="100"/>

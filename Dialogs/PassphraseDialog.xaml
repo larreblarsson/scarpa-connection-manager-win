@@ -8,13 +8,31 @@
     DefaultButton="Primary"
     PrimaryButtonClick="ContentDialog_PrimaryButtonClick">
 
-    <ContentDialog.Resources>
-        <SolidColorBrush x:Key="ContentDialogBackground" Color="White" />
-    </ContentDialog.Resources>
-
-    <StackPanel Spacing="16" Width="350">
+    <StackPanel Spacing="12" Width="350">
         <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
-        <PasswordBox x:Name="PassBox" />
-        <CheckBox x:Name="RememberCheck" Content="Remember master passphrase" Visibility="Collapsed" />
+
+        <PasswordBox
+            x:Name="PassBox"
+            PlaceholderText="Enter passphrase"
+            PasswordChanged="PassBox_PasswordChanged"
+            KeyDown="PassBox_KeyDown" />
+
+        <PasswordBox
+            x:Name="ConfirmPassBox"
+            PlaceholderText="Confirm passphrase"
+            Visibility="Collapsed"
+            PasswordChanged="PassBox_PasswordChanged" />
+
+        <TextBlock
+            x:Name="ErrorText"
+            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+            FontSize="12"
+            TextWrapping="Wrap"
+            Visibility="Collapsed" />
+
+        <CheckBox
+            x:Name="RememberCheck"
+            Content="Remember master passphrase"
+            Visibility="Collapsed" />
     </StackPanel>
 </ContentDialog>

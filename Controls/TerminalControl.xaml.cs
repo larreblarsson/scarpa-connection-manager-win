@@ -1,35 +1,44 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
+using Renci.SshNet;
+using ScarpaConnectionManager.Models;
+using ScarpaConnectionManager.Services;
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Diagnostics;
-using System.Collections.Generic;
-using Renci.SshNet;
-using ScarpaConnectionManager.Models;
-using ScarpaConnectionManager.Services;
-using Microsoft.Web.WebView2.Core;
 
 namespace scarpa_connection_manager_win.Controls;
 
 public sealed partial class TerminalControl : UserControl
 {
-    private SshClient? _sshClient;
-    private ShellStream? _shellStream;
-
-    private StreamWriter? _logWriter;
-    private bool _logTimestamps;
-    private string _pendingActiveLogLine = "";
-
-    private string _logPendingEscape = "";
     private static readonly Regex AnsiEscapeRegex = new(
         @"\x1B[\]P_^X][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[()*+#%][A-Za-z0-9]|\x1B[@-Z\\-_]",
         RegexOptions.Compiled);
 
+    private static readonly FieldInfo? s_channelField =
+        typeof(ShellStream).GetField("_channel", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static readonly PropertyInfo? s_channelProperty =
+        typeof(ShellStream).GetProperty("Channel", BindingFlags.NonPublic | BindingFlags.Instance);
+
+    private SshClient? _sshClient;
+    private ShellStream? _shellStream;
+
+    private readonly object _logLock = new();
+    private StreamWriter? _logWriter;
+    private bool _logTimestamps;
+    private string _pendingActiveLogLine = "";
+
     private ServerConfig _config;
+    private readonly CancellationTokenSource _sessionCts = new();
     private CancellationTokenSource _antiIdleCts = new();
+    private volatile bool _isClosed;
 
     private uint _termCols = 80;
     private uint _termRows = 24;
@@ -37,7 +46,7 @@ public sealed partial class TerminalControl : UserControl
     // Automation tracking
     private string? _currentExpect;
     private TaskCompletionSource<bool>? _expectTcs;
-    private StringBuilder _loginBuffer = new();
+    private readonly StringBuilder _loginBuffer = new();
 
     public TerminalControl(ServerConfig cfg, string? logPath)
     {
@@ -52,12 +61,15 @@ public sealed partial class TerminalControl : UserControl
                 if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
 
                 bool append = cfg.LogMode != "overwrite";
-                _logWriter = new StreamWriter(logPath, append, Encoding.UTF8) { AutoFlush = true };
-                _logTimestamps = cfg.LogTimestamps;
-
-                if (cfg.AppendDataToLog && !string.IsNullOrWhiteSpace(cfg.LogConnectString))
+                lock (_logLock)
                 {
-                    _logWriter.Write(ApplyLogSubstitutions(cfg.LogConnectString) + Environment.NewLine);
+                    _logWriter = new StreamWriter(logPath, append, Encoding.UTF8) { AutoFlush = true };
+                    _logTimestamps = cfg.LogTimestamps;
+
+                    if (cfg.AppendDataToLog && !string.IsNullOrWhiteSpace(cfg.LogConnectString))
+                    {
+                        _logWriter.Write(ApplyLogSubstitutions(cfg.LogConnectString) + Environment.NewLine);
+                    }
                 }
             }
             catch (Exception ex)
@@ -97,225 +109,212 @@ public sealed partial class TerminalControl : UserControl
 
     private void WriteLoggedLines(IEnumerable<string> lines, string activeLine)
     {
-        if (_logWriter == null) return;
-        try
+        lock (_logLock)
         {
-            foreach (string line in lines)
+            if (_logWriter == null) return;
+            try
             {
-                _logWriter.WriteLine(FormatAndRedactLogLine(line));
+                foreach (string line in lines)
+                {
+                    _logWriter.WriteLine(FormatAndRedactLogLine(line));
+                }
+                _pendingActiveLogLine = activeLine;
             }
-            _pendingActiveLogLine = activeLine;
+            catch { }
         }
-        catch { }
-    }
-
-    private static bool IsIncompleteEscapeSequence(string tail)
-    {
-        if (tail.Length == 1) return true; // Lone ESC
-
-        char second = tail[1];
-
-        // String-terminated sequences: OSC (]), DCS (P), APC (_), PM (^), SOS (X)
-        if (second == ']' || second == 'P' || second == '_' || second == '^' || second == 'X')
-        {
-            return !tail.Contains('\x07') && !tail.Contains("\x1B\\");
-        }
-
-        // CSI sequence: ESC [ ... followed by final byte in 0x40..0x7E (@ through ~)
-        if (second == '[')
-        {
-            for (int i = 2; i < tail.Length; i++)
-            {
-                if (tail[i] >= '@' && tail[i] <= '~') return false;
-            }
-            return true;
-        }
-
-        // 3-byte charset / DEC sequences: ESC ( B, ESC ) 0, ESC # 8, etc.
-        if (tail.Length == 2 && (second == '(' || second == ')' || second == '*' || second == '+' || second == '#' || second == '%'))
-        {
-            return true;
-        }
-
-        return false;
     }
 
     private async Task InitializeTerminalAsync(ServerConfig cfg)
     {
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string cacheFolder = Path.Combine(appData, "ScarpaConnectionManager", "WebView2Cache");
-
-        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", cacheFolder);
-
-        await TerminalView.EnsureCoreWebView2Async();
-
-        // ADD THIS: Map 'terminal.local' to the root folder where terminal.html is copied
-        TerminalView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-            "terminal.local",
-            AppDomain.CurrentDomain.BaseDirectory,
-            Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
-
-
-        // --- SECURITY LOCKDOWN START ---
-        TerminalView.CoreWebView2.Settings.AreDevToolsEnabled = false; // Change to true only when debugging
-        TerminalView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-        TerminalView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-
-        // Block navigation to external sites
-        TerminalView.CoreWebView2.NavigationStarting += (s, e) =>
+        try
         {
-            if (!e.Uri.StartsWith("https://terminal.local/"))
-            {
-                e.Cancel = true;
-            }
-        };
-        // --- SECURITY LOCKDOWN END ---
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string cacheFolder = Path.Combine(appData, "ScarpaConnectionManager", "WebView2Cache");
+            Directory.CreateDirectory(cacheFolder);
 
-        TerminalView.WebMessageReceived += async (s, e) =>
-        {
-            string input = e.TryGetWebMessageAsString();
+            var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, cacheFolder, null);
+            await TerminalView.EnsureCoreWebView2Async(env);
 
-            // 1. Intercept Native Context Menu Request
-            if (input.StartsWith("{\"type\":\"contextmenu\""))
+            if (_isClosed || TerminalView.CoreWebView2 == null)
+                return;
+
+            TerminalView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "terminal.local",
+                AppDomain.CurrentDomain.BaseDirectory,
+                CoreWebView2HostResourceAccessKind.Allow);
+
+            // --- SECURITY LOCKDOWN START ---
+            TerminalView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            TerminalView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            TerminalView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            TerminalView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+
+            TerminalView.CoreWebView2.NavigationStarting += (_, e) =>
             {
-                try
+                if (!e.Uri.StartsWith("https://terminal.local/", StringComparison.OrdinalIgnoreCase))
                 {
-                    using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
-                    double x = jsonDoc.RootElement.GetProperty("x").GetDouble();
-                    double y = jsonDoc.RootElement.GetProperty("y").GetDouble();
-                    bool hasSelection = jsonDoc.RootElement.GetProperty("hasSelection").GetBoolean();
-
-                    // Use MenuFlyout for the standard Windows 11 vertical menu with icons
-                    var flyout = new MenuFlyout();
-
-                    // Optional: Uncomment the next line if your app is in Dark Mode but you want a Light menu
-                    // flyout.RequestedTheme = Microsoft.UI.Xaml.ElementTheme.Light;
-
-                    var copyItem = new MenuFlyoutItem
-                    {
-                        Text = "Copy",
-                        Icon = new SymbolIcon(Symbol.Copy),
-                        IsEnabled = hasSelection
-                    };
-                    copyItem.Click += (sender, args) =>
-                    {
-                        _ = TerminalView.CoreWebView2.ExecuteScriptAsync("window.doCopy();");
-                    };
-
-                    var pasteItem = new MenuFlyoutItem
-                    {
-                        Text = "Paste",
-                        Icon = new SymbolIcon(Symbol.Paste)
-                    };
-                    pasteItem.Click += async (sender, args) =>
-                    {
-                        await HandlePasteAsync();
-                    };
-
-                    flyout.Items.Add(copyItem);
-                    flyout.Items.Add(pasteItem);
-
-                    flyout.ShowAt(TerminalView, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
-                    {
-                        Position = new Windows.Foundation.Point(x, y)
-                    });
+                    e.Cancel = true;
                 }
-                catch (Exception ex) { Debug.WriteLine($"Context menu failed: {ex.Message}"); }
-                return;
-            }
+            };
+            // --- SECURITY LOCKDOWN END ---
 
-            // 2a. Intercept Copy command
-            if (input.StartsWith("{\"type\":\"copy\""))
+            TerminalView.WebMessageReceived += async (sender, e) =>
             {
-                try
-                {
-                    using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
-                    string text = jsonDoc.RootElement.GetProperty("text").GetString() ?? "";
-                    var dataPackage = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                    dataPackage.SetText(text);
-                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dataPackage);
-                }
-                catch (Exception ex) { Debug.WriteLine($"Copy failed: {ex.Message}"); }
-                return;
-            }
+                if (_isClosed) return;
 
-            // 2b. Intercept finalized rendered terminal lines for logging
-            if (input.StartsWith("{\"type\":\"log_lines\""))
-            {
-                try
+                string input = e.TryGetWebMessageAsString();
+                if (string.IsNullOrEmpty(input)) return;
+
+                // 1. Intercept Native Context Menu Request
+                if (input.StartsWith("{\"type\":\"contextmenu\"", StringComparison.Ordinal))
                 {
-                    using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
-                    var lines = new List<string>();
-                    foreach (var item in jsonDoc.RootElement.GetProperty("lines").EnumerateArray())
+                    try
                     {
-                        lines.Add(item.GetString() ?? "");
-                    }
-                    string activeLine = jsonDoc.RootElement.GetProperty("activeLine").GetString() ?? "";
-                    WriteLoggedLines(lines, activeLine);
-                }
-                catch (Exception ex) { Debug.WriteLine($"Log sync failed: {ex.Message}"); }
-                return;
-            }
+                        using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
+                        double x = jsonDoc.RootElement.GetProperty("x").GetDouble();
+                        double y = jsonDoc.RootElement.GetProperty("y").GetDouble();
+                        bool hasSelection = jsonDoc.RootElement.GetProperty("hasSelection").GetBoolean();
 
-            if (input.StartsWith("{\"type\":\"paste\""))
-            {
-                _ = HandlePasteAsync();
-                return;
-            }
+                        var flyout = new MenuFlyout();
 
-            // 3. Intercept terminal resize messages
-            if (input.StartsWith("{\"type\":\"resize\""))
-            {
-                try
-                {
-                    using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
-                    _termCols = jsonDoc.RootElement.GetProperty("cols").GetUInt32();
-                    _termRows = jsonDoc.RootElement.GetProperty("rows").GetUInt32();
-
-                    if (_shellStream != null)
-                    {
-                        var bindingFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-                        var channelField = typeof(ShellStream).GetField("_channel", bindingFlags);
-                        var channelProperty = typeof(ShellStream).GetProperty("Channel", bindingFlags);
-
-                        object? channel = channelField != null ? channelField.GetValue(_shellStream) : channelProperty?.GetValue(_shellStream);
-
-                        if (channel != null)
+                        var copyItem = new MenuFlyoutItem
                         {
-                            var method = channel.GetType().GetMethod("SendWindowChangeRequest", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-                            method?.Invoke(channel, new object[] { _termCols, _termRows, (uint)0, (uint)0 });
+                            Text = "Copy",
+                            Icon = new SymbolIcon(Symbol.Copy),
+                            IsEnabled = hasSelection
+                        };
+                        copyItem.Click += (s, args) =>
+                        {
+                            if (!_isClosed && TerminalView.CoreWebView2 != null)
+                                _ = TerminalView.CoreWebView2.ExecuteScriptAsync("window.doCopy();");
+                        };
+
+                        var pasteItem = new MenuFlyoutItem
+                        {
+                            Text = "Paste",
+                            Icon = new SymbolIcon(Symbol.Paste)
+                        };
+                        pasteItem.Click += async (_, _) => await HandlePasteAsync();
+
+                        flyout.Items.Add(copyItem);
+                        flyout.Items.Add(pasteItem);
+
+                        flyout.ShowAt(TerminalView, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+                        {
+                            Position = new Windows.Foundation.Point(x, y)
+                        });
+                    }
+                    catch (Exception ex) { Debug.WriteLine($"Context menu failed: {ex.Message}"); }
+                    return;
+                }
+
+                // 2a. Intercept Copy command
+                if (input.StartsWith("{\"type\":\"copy\"", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
+                        string text = jsonDoc.RootElement.GetProperty("text").GetString() ?? "";
+                        var dataPackage = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                        dataPackage.SetText(text);
+                        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dataPackage);
+                    }
+                    catch (Exception ex) { Debug.WriteLine($"Copy failed: {ex.Message}"); }
+                    return;
+                }
+
+                // 2b. Intercept finalized rendered terminal lines for logging
+                if (input.StartsWith("{\"type\":\"log_lines\"", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
+                        var lines = new List<string>();
+                        foreach (var item in jsonDoc.RootElement.GetProperty("lines").EnumerateArray())
+                        {
+                            lines.Add(item.GetString() ?? "");
+                        }
+                        string activeLine = jsonDoc.RootElement.GetProperty("activeLine").GetString() ?? "";
+                        WriteLoggedLines(lines, activeLine);
+                    }
+                    catch (Exception ex) { Debug.WriteLine($"Log sync failed: {ex.Message}"); }
+                    return;
+                }
+
+                if (input.StartsWith("{\"type\":\"paste\"", StringComparison.Ordinal))
+                {
+                    await HandlePasteAsync();
+                    return;
+                }
+
+                // 3. Intercept terminal resize messages
+                if (input.StartsWith("{\"type\":\"resize\"", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        using var jsonDoc = System.Text.Json.JsonDocument.Parse(input);
+                        _termCols = jsonDoc.RootElement.GetProperty("cols").GetUInt32();
+                        _termRows = jsonDoc.RootElement.GetProperty("rows").GetUInt32();
+
+                        if (_shellStream != null)
+                        {
+                            object? channel = s_channelField != null
+                                ? s_channelField.GetValue(_shellStream)
+                                : s_channelProperty?.GetValue(_shellStream);
+
+                            if (channel != null)
+                            {
+                                var method = channel.GetType().GetMethod(
+                                    "SendWindowChangeRequest",
+                                    BindingFlags.Public | BindingFlags.Instance);
+                                method?.Invoke(channel, new object[] { _termCols, _termRows, (uint)0, (uint)0 });
+                            }
                         }
                     }
+                    catch (Exception ex) { Debug.WriteLine($"Failed to resize terminal: {ex.Message}"); }
+                    return;
                 }
-                catch (Exception ex) { Debug.WriteLine($"Failed to resize terminal: {ex.Message}"); }
-                return;
-            }
 
-            // 4. Handle normal terminal input (keystrokes)
-            if (_shellStream != null && _shellStream.CanWrite)
+                // 4. Handle normal terminal input (keystrokes)
+                if (_shellStream != null && _shellStream.CanWrite)
+                {
+                    try
+                    {
+                        var bytes = Encoding.UTF8.GetBytes(input);
+                        _shellStream.Write(bytes, 0, bytes.Length);
+                        _shellStream.Flush();
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"Terminal write failed: {ex.Message}");
+                    }
+                }
+            };
+
+            TerminalView.CoreWebView2.NavigationCompleted += (_, e) =>
             {
-                var bytes = Encoding.UTF8.GetBytes(input);
-                _shellStream.Write(bytes, 0, bytes.Length);
-                _shellStream.Flush();
-            }
-        };
+                if (e.IsSuccess && !_isClosed)
+                {
+                    StartSshSession(cfg);
+                }
+            };
 
-        TerminalView.CoreWebView2.NavigationCompleted += (s, e) =>
+            TerminalView.CoreWebView2.Navigate("https://terminal.local/terminal.html");
+        }
+        catch (Exception ex)
         {
-            StartSshSession(cfg);
-        };
-
-        TerminalView.CoreWebView2.Navigate("https://terminal.local/terminal.html");
+            Debug.WriteLine($"WebView2 initialization failed: {ex.Message}");
+        }
     }
 
-    private bool IsLightColor(string hex)
+    private static bool IsLightColor(string hex)
     {
         if (string.IsNullOrWhiteSpace(hex)) return false;
 
         hex = hex.TrimStart('#');
 
         if (hex.Length == 3)
-            hex = new string(new char[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
+            hex = new string(new[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
 
         if (hex.Length >= 6)
         {
@@ -333,145 +332,187 @@ public sealed partial class TerminalControl : UserControl
         return false;
     }
 
-    private async void TerminalView_NavigationCompleted(Microsoft.UI.Xaml.Controls.WebView2 sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs args)
+    private static string BuildAppearanceScript(ServerConfig cfg, bool isInitialLoad)
     {
-        if (args.IsSuccess)
+        string fontName = "Consolas";
+        int fontSize = 11;
+
+        if (!string.IsNullOrWhiteSpace(cfg.TermFont))
         {
-            string fontName = "Consolas";
-            int fontSize = 11;
-
-            if (!string.IsNullOrWhiteSpace(_config.TermFont))
+            int lastSpace = cfg.TermFont.LastIndexOf(' ');
+            if (lastSpace > 0 && int.TryParse(cfg.TermFont.Substring(lastSpace + 1), out int parsedSize))
             {
-                int lastSpace = _config.TermFont.LastIndexOf(' ');
-                if (lastSpace > 0 && int.TryParse(_config.TermFont.Substring(lastSpace + 1), out int parsedSize))
-                {
-                    fontName = _config.TermFont.Substring(0, lastSpace).Trim();
-                    fontSize = parsedSize;
-                }
-                else
-                {
-                    fontName = _config.TermFont;
-                }
-            }
-
-            string fg = _config.TermForeground ?? "#D0D0D0";
-            string bg = _config.TermBackground ?? "#101010";
-            string palette = _config.TermPalette ?? "None";
-            string ansiColors = "";
-            string selectionBg = "";
-
-            if (palette == "Tango")
-            {
-                ansiColors = "black: '#2e3436', red: '#cc0000', green: '#4e9a06', yellow: '#c4a000', blue: '#3465a4', magenta: '#75507b', cyan: '#06989a', white: '#d3d7cf', brightBlack: '#555753', brightRed: '#ef2929', brightGreen: '#8ae234', brightYellow: '#fce94f', brightBlue: '#729fcf', brightMagenta: '#ad7fa8', brightCyan: '#34e2e2', brightWhite: '#eeeeec', ";
-                selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-            }
-            else if (palette == "XTerm")
-            {
-                ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000ee', magenta: '#cd00cd', cyan: '#00cdcd', white: '#e5e5e5', brightBlack: '#7f7f7f', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#5c5cff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
-                selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-            }
-            else if (palette == "Rxvt")
-            {
-                ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000cd', magenta: '#cd00cd', cyan: '#00cdcd', white: '#faebd7', brightBlack: '#404040', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#0000ff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
-                selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
+                fontName = cfg.TermFont.Substring(0, lastSpace).Trim();
+                fontSize = parsedSize;
             }
             else
             {
-                if (IsLightColor(bg))
-                {
-                    selectionBg = "selectionBackground: 'rgba(0, 0, 0, 0.25)',";
-                }
-                else
-                {
-                    selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.25)',";
-                }
+                fontName = cfg.TermFont;
             }
+        }
 
-            // Encode user-provided configuration strings safely
-            string safeFontName = System.Text.Json.JsonSerializer.Serialize($"{fontName}, Consolas, monospace");
-            string safeBg = System.Text.Json.JsonSerializer.Serialize(bg);
-            string safeFg = System.Text.Json.JsonSerializer.Serialize(fg);
+        string fg = cfg.TermForeground ?? "#D0D0D0";
+        string bg = cfg.TermBackground ?? "#101010";
+        string palette = cfg.TermPalette ?? "None";
+        int scrollback = cfg.TermScrollback > 0 ? cfg.TermScrollback : 10000;
+        string ansiColors = "";
+        string selectionBg;
 
-            string script = $@"
-    term.options.fontFamily = {safeFontName};
-    term.options.fontSize = {fontSize};
-    
-    term.options.theme = {{ 
-        {ansiColors} 
-        {selectionBg}
-        background: {safeBg}, 
-        foreground: {safeFg},
-        cursor: {safeFg},
-        cursorAccent: {safeBg}
-    }};
-    
-    document.body.style.backgroundColor = {safeBg};
-    term.options.scrollback = 10000;
-    fitAddon.fit();
+        if (palette == "Tango")
+        {
+            ansiColors = "black: '#2e3436', red: '#cc0000', green: '#4e9a06', yellow: '#c4a000', blue: '#3465a4', magenta: '#75507b', cyan: '#06989a', white: '#d3d7cf', brightBlack: '#555753', brightRed: '#ef2929', brightGreen: '#8ae234', brightYellow: '#fce94f', brightBlue: '#729fcf', brightMagenta: '#ad7fa8', brightCyan: '#34e2e2', brightWhite: '#eeeeec', ";
+            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
+        }
+        else if (palette == "XTerm")
+        {
+            ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000ee', magenta: '#cd00cd', cyan: '#00cdcd', white: '#e5e5e5', brightBlack: '#7f7f7f', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#5c5cff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
+            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
+        }
+        else if (palette == "Rxvt")
+        {
+            ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000cd', magenta: '#cd00cd', cyan: '#00cdcd', white: '#faebd7', brightBlack: '#404040', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#0000ff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
+            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
+        }
+        else
+        {
+            selectionBg = IsLightColor(bg)
+                ? "selectionBackground: 'rgba(0, 0, 0, 0.25)',"
+                : "selectionBackground: 'rgba(255, 255, 255, 0.25)',";
+        }
 
-    if (!window._scarpaLogHooked) {{
-        window._scarpaLogHooked = true;
-        window._logNextRow = 0;
-        window._lastSentActiveLine = '';
+        string safeFontName = System.Text.Json.JsonSerializer.Serialize($"{fontName}, Consolas, monospace");
+        string safeBg = System.Text.Json.JsonSerializer.Serialize(bg);
+        string safeFg = System.Text.Json.JsonSerializer.Serialize(fg);
 
-        // Keep row index aligned when scrollback reaches capacity
-        term.onLineFeed(() => {{
-            if (term.buffer.active.baseY >= term.options.scrollback && window._logNextRow > 0) {{
-                window._logNextRow--;
+        if (isInitialLoad)
+        {
+            return $@"
+                term.options.fontFamily = {safeFontName};
+                term.options.fontSize = {fontSize};
+                term.options.scrollback = {scrollback};
+
+                term.options.theme = {{
+                    {ansiColors}
+                    {selectionBg}
+                    background: {safeBg},
+                    foreground: {safeFg},
+                    cursor: {safeFg},
+                    cursorAccent: {safeBg}
+                }};
+
+                document.body.style.backgroundColor = {safeBg};
+                fitAddon.fit();
+
+                if (!window._scarpaLogHooked) {{
+                    window._scarpaLogHooked = true;
+                    window._logNextRow = 0;
+                    window._lastSentActiveLine = '';
+
+                    term.onLineFeed(() => {{
+                        if (term.buffer.active.baseY >= term.options.scrollback && window._logNextRow > 0) {{
+                            window._logNextRow--;
+                        }}
+                    }});
+
+                    term.onWriteParsed(() => {{
+                        const buf = term.buffer.active;
+                        const cursorAbsRow = buf.baseY + buf.cursorY;
+                        const lines = [];
+
+                        while (window._logNextRow < cursorAbsRow) {{
+                            const line = buf.getLine(window._logNextRow);
+                            lines.push(line ? line.translateToString(true) : '');
+                            window._logNextRow++;
+                        }}
+
+                        const activeObj = buf.getLine(cursorAbsRow);
+                        const activeLine = activeObj ? activeObj.translateToString(true) : '';
+
+                        if (lines.length > 0 || activeLine !== window._lastSentActiveLine) {{
+                            window._lastSentActiveLine = activeLine;
+                            window.chrome.webview.postMessage(JSON.stringify({{
+                                type: 'log_lines',
+                                lines: lines,
+                                activeLine: activeLine
+                            }}));
+                        }}
+                    }});
+                }}
+
+                window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
+                window.addEventListener('focus', () => term.focus());
+                document.addEventListener('click', () => term.focus());
+                term.focus();
+            ";
+        }
+
+        return $@"
+            if (typeof term !== 'undefined') {{
+                term.options.fontFamily = {safeFontName};
+                term.options.fontSize = {fontSize};
+                term.options.scrollback = {scrollback};
+
+                term.options.theme = {{
+                    {ansiColors}
+                    {selectionBg}
+                    background: {safeBg},
+                    foreground: {safeFg},
+                    cursor: {safeFg},
+                    cursorAccent: {safeBg}
+                }};
+
+                document.body.style.backgroundColor = {safeBg};
+
+                if (typeof fitAddon !== 'undefined') {{
+                    fitAddon.fit();
+                    window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
+                }}
             }}
-        }});
+        ";
+    }
 
-        // Send completed rows above the active cursor line to C# for logging
-        term.onWriteParsed(() => {{
-            const buf = term.buffer.active;
-            const cursorAbsRow = buf.baseY + buf.cursorY;
-            const lines = [];
+    private async void TerminalView_NavigationCompleted(WebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (!args.IsSuccess || _isClosed || TerminalView.CoreWebView2 == null)
+            return;
 
-            while (window._logNextRow < cursorAbsRow) {{
-                const line = buf.getLine(window._logNextRow);
-                lines.push(line ? line.translateToString(true) : '');
-                window._logNextRow++;
-            }}
-
-            const activeObj = buf.getLine(cursorAbsRow);
-            const activeLine = activeObj ? activeObj.translateToString(true) : '';
-
-            if (lines.length > 0 || activeLine !== window._lastSentActiveLine) {{
-                window._lastSentActiveLine = activeLine;
-                window.chrome.webview.postMessage(JSON.stringify({{
-                    type: 'log_lines',
-                    lines: lines,
-                    activeLine: activeLine
-                }}));
-            }}
-        }});
-    }}
-
-    window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
-    window.addEventListener('focus', () => term.focus());
-    document.addEventListener('click', () => term.focus());
-    
-    term.focus();
-";
-
-            await TerminalView.CoreWebView2.ExecuteScriptAsync(script);
-
-            TerminalView.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        try
+        {
+            await TerminalView.CoreWebView2.ExecuteScriptAsync(BuildAppearanceScript(_config, isInitialLoad: true));
+            if (!_isClosed)
+            {
+                TerminalView.Focus(FocusState.Programmatic);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Terminal navigation script failed: {ex.Message}");
         }
     }
 
     private void StartSshSession(ServerConfig cfg)
     {
+        var token = _sessionCts.Token;
+
         Task.Run(() =>
         {
             try
             {
+                if (token.IsCancellationRequested || _isClosed) return;
+
+                string username = string.IsNullOrWhiteSpace(cfg.User) ? "root" : cfg.User;
                 var authMethods = new List<AuthenticationMethod>();
 
                 if (cfg.AuthMethod == "key_file" && !string.IsNullOrWhiteSpace(cfg.KeyFile))
                 {
                     if (File.Exists(cfg.KeyFile))
-                        authMethods.Add(new PrivateKeyAuthenticationMethod(cfg.User, new PrivateKeyFile(cfg.KeyFile)));
+                    {
+                        string? keyPassphrase = cfg.KeyPassphrase?.ToPlainString();
+                        var keyFile = string.IsNullOrEmpty(keyPassphrase)
+                            ? new PrivateKeyFile(cfg.KeyFile)
+                            : new PrivateKeyFile(cfg.KeyFile, keyPassphrase);
+                        authMethods.Add(new PrivateKeyAuthenticationMethod(username, keyFile));
+                    }
                     else
                     {
                         SendToTerminal($"\r\n\x1b[31m[Error] Key file not found: {cfg.KeyFile}\x1b[0m\r\n");
@@ -480,23 +521,55 @@ public sealed partial class TerminalControl : UserControl
                 }
                 else
                 {
-                    string pass = cfg.Password.ToPlainString();
-                    authMethods.Add(new PasswordAuthenticationMethod(cfg.User, pass));
+                    string? pass = cfg.AuthMethod == "ask"
+                        ? PromptForSecret($"Enter password for {username}@{_config.Name}:")
+                        : cfg.Password?.ToPlainString();
 
-                    var kbdAuth = new KeyboardInteractiveAuthenticationMethod(cfg.User);
-                    kbdAuth.AuthenticationPrompt += (sender, e) =>
+                    if (!string.IsNullOrEmpty(pass))
+                    {
+                        authMethods.Add(new PasswordAuthenticationMethod(username, pass));
+                    }
+
+                    var kbdAuth = new KeyboardInteractiveAuthenticationMethod(username);
+                    kbdAuth.AuthenticationPrompt += (_, e) =>
                     {
                         foreach (var prompt in e.Prompts)
                         {
-                            prompt.Response = cfg.Password.ToPlainString();
+                            if (!string.IsNullOrEmpty(pass))
+                            {
+                                prompt.Response = pass;
+                            }
+                            else
+                            {
+                                string label = string.IsNullOrWhiteSpace(prompt.Request)
+                                    ? $"Enter password for {username}@{_config.Name}:"
+                                    : prompt.Request.Trim();
+                                prompt.Response = PromptForSecret(label) ?? string.Empty;
+                            }
                         }
                     };
                     authMethods.Add(kbdAuth);
                 }
 
-                var connectionInfo = new ConnectionInfo(cfg.Host, cfg.Port > 0 ? cfg.Port : 22, cfg.User, authMethods.ToArray());
-                _sshClient = new SshClient(connectionInfo);
-                _sshClient.Connect();
+                var connectionInfo = new ConnectionInfo(cfg.Host, cfg.Port > 0 ? cfg.Port : 22, username, authMethods.ToArray())
+                {
+                    Timeout = TimeSpan.FromSeconds(15)
+                };
+
+                var client = new SshClient(connectionInfo);
+                using var cancelReg = token.Register(() =>
+                {
+                    try { client.Dispose(); } catch { }
+                });
+
+                client.Connect();
+                if (token.IsCancellationRequested || _isClosed)
+                {
+                    client.Dispose();
+                    return;
+                }
+
+                _sshClient = client;
 
                 if (cfg.PortForwardRules != null)
                 {
@@ -536,22 +609,75 @@ public sealed partial class TerminalControl : UserControl
 
                 StartAntiIdle(cfg);
 
-                _ = ReadStreamAsync();
-                _ = RunPostLoginAutomationAsync(cfg);
+                _ = ReadStreamAsync(token);
+                _ = RunPostLoginAutomationAsync(cfg, token);
             }
             catch (Exception ex)
             {
-                SendToTerminal($"\r\n\x1b[31mConnection failed: {ex.Message}\x1b[0m\r\n");
+                if (!token.IsCancellationRequested && !_isClosed)
+                {
+                    SendToTerminal($"\r\n\x1b[31mConnection failed: {ex.Message}\x1b[0m\r\n");
+                }
             }
-        });
+        }, token);
     }
 
-    private async Task RunPostLoginAutomationAsync(ServerConfig cfg)
+    private string? PromptForSecret(string promptText)
+    {
+        if (_isClosed) return null;
+
+        var tcs = new TaskCompletionSource<string?>();
+
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (_isClosed || this.XamlRoot == null)
+            {
+                tcs.TrySetResult(null);
+                return;
+            }
+
+            try
+            {
+                var passBox = new PasswordBox { PlaceholderText = "Password" };
+                passBox.Loaded += (_, _) => passBox.Focus(FocusState.Programmatic);
+
+                var dialog = new ContentDialog
+                {
+                    Title = $"Authentication ({_config.Name})",
+                    Content = new StackPanel
+                    {
+                        Spacing = 12,
+                        Children =
+                        {
+                            new TextBlock { Text = promptText, TextWrapping = TextWrapping.Wrap },
+                            passBox
+                        }
+                    },
+                    PrimaryButtonText = "OK",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = this.XamlRoot
+                };
+
+                var result = await dialog.ShowAsync();
+                tcs.TrySetResult(result == ContentDialogResult.Primary ? passBox.Password : null);
+            }
+            catch
+            {
+                tcs.TrySetResult(null);
+            }
+        });
+
+        return tcs.Task.GetAwaiter().GetResult();
+    }
+
+    private async Task RunPostLoginAutomationAsync(ServerConfig cfg, CancellationToken token)
     {
         if (cfg.LoginActions != null && cfg.LoginActions.Count > 0)
         {
             foreach (var step in cfg.LoginActions)
             {
+                if (token.IsCancellationRequested || _isClosed) return;
                 if (string.IsNullOrEmpty(step.Expect)) continue;
 
                 _expectTcs = new TaskCompletionSource<bool>();
@@ -564,8 +690,10 @@ public sealed partial class TerminalControl : UserControl
                     _expectTcs.TrySetResult(true);
                 }
 
-                var timeoutTask = Task.Delay(step.Timeout > 0 ? step.Timeout * 1000 : 5000);
+                var timeoutTask = Task.Delay(step.Timeout > 0 ? step.Timeout * 1000 : 5000, token);
                 var completedTask = await Task.WhenAny(_expectTcs.Task, timeoutTask);
+
+                if (token.IsCancellationRequested || _isClosed) return;
 
                 if (completedTask == timeoutTask)
                 {
@@ -592,14 +720,14 @@ public sealed partial class TerminalControl : UserControl
                     _shellStream.Flush();
                 }
 
-                await Task.Delay(250);
+                await Task.Delay(250, token);
             }
 
             _currentExpect = null;
             _loginBuffer.Clear();
         }
 
-        if (cfg.StartupCmdEnabled && !string.IsNullOrWhiteSpace(cfg.StartupCmdPath))
+        if (cfg.StartupCmdEnabled && !string.IsNullOrWhiteSpace(cfg.StartupCmdPath) && !token.IsCancellationRequested && !_isClosed)
         {
             try
             {
@@ -617,12 +745,13 @@ public sealed partial class TerminalControl : UserControl
                         }
                     }
 
-                    if (cfg.LoginActions == null || cfg.LoginActions.Count == 0) await Task.Delay(1000);
+                    if (cfg.LoginActions == null || cfg.LoginActions.Count == 0)
+                        await Task.Delay(1000, token);
 
-                    string script = await File.ReadAllTextAsync(cfg.StartupCmdPath);
+                    string script = await File.ReadAllTextAsync(cfg.StartupCmdPath, token);
                     script = script.Replace("\r\n", "\n").Replace("\r", "\n");
 
-                    if (_shellStream != null && _shellStream.CanWrite)
+                    if (_shellStream != null && _shellStream.CanWrite && !token.IsCancellationRequested && !_isClosed)
                     {
                         var bytes = Encoding.UTF8.GetBytes(script);
                         _shellStream.Write(bytes, 0, bytes.Length);
@@ -634,6 +763,7 @@ public sealed partial class TerminalControl : UserControl
                     SendToTerminal($"\r\n\x1b[33m[Warning] Startup command file not found: {cfg.StartupCmdPath}\x1b[0m\r\n");
                 }
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 SendToTerminal($"\r\n\x1b[31m[Error] Failed to execute startup file: {ex.Message}\x1b[0m\r\n");
@@ -643,20 +773,18 @@ public sealed partial class TerminalControl : UserControl
 
     private void StartAntiIdle(ServerConfig cfg)
     {
-        // Cancel any previous anti-idle loop before starting a new one
         _antiIdleCts.Cancel();
+        _antiIdleCts.Dispose();
         _antiIdleCts = new CancellationTokenSource();
 
-        if (!cfg.AntiIdleEnabled || cfg.AntiIdleInterval <= 0) return;
+        if (!cfg.AntiIdleEnabled || cfg.AntiIdleInterval <= 0 || _isClosed) return;
 
-        // Translate escaped control sequences (\r, \n, \t, \0) into actual bytes
         string payload = (cfg.AntiIdleString ?? "")
             .Replace("\\r", "\r")
             .Replace("\\n", "\n")
             .Replace("\\t", "\t")
             .Replace("\\0", "\0");
 
-        // Fallback to NUL byte if string mode is enabled with an empty string
         if (string.IsNullOrEmpty(payload) && !cfg.AntiIdleNoOp)
         {
             payload = "\0";
@@ -669,19 +797,18 @@ public sealed partial class TerminalControl : UserControl
         {
             try
             {
-                while (_sshClient != null && _sshClient.IsConnected && !token.IsCancellationRequested)
+                while (_sshClient != null && _sshClient.IsConnected && !token.IsCancellationRequested && !_isClosed)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(cfg.AntiIdleInterval), token);
 
-                    if (_sshClient == null || !_sshClient.IsConnected || token.IsCancellationRequested)
+                    if (_sshClient == null || !_sshClient.IsConnected || token.IsCancellationRequested || _isClosed)
                         break;
 
                     if (cfg.AntiIdleNoOp)
                     {
-                        // Transport-level SSH_MSG_IGNORE keep-alive packet
-                        #pragma warning disable CS0618
+#pragma warning disable CS0618
                         _sshClient.SendKeepAlive();
-                        #pragma warning restore CS0618
+#pragma warning restore CS0618
                     }
                     else if (_shellStream != null && _shellStream.CanWrite)
                     {
@@ -690,20 +817,19 @@ public sealed partial class TerminalControl : UserControl
                     }
                 }
             }
-            catch (TaskCanceledException) { }
             catch (OperationCanceledException) { }
-            catch (Exception) { /* Handle unexpected network disconnects gracefully */ }
+            catch (Exception) { }
         }, token);
     }
 
-    private async Task ReadStreamAsync()
+    private async Task ReadStreamAsync(CancellationToken token)
     {
         var buffer = new byte[1024];
         try
         {
-            while (_shellStream != null && _sshClient != null && _sshClient.IsConnected)
+            while (_shellStream != null && _sshClient != null && _sshClient.IsConnected && !token.IsCancellationRequested && !_isClosed)
             {
-                int bytesRead = await _shellStream.ReadAsync(buffer, 0, buffer.Length);
+                int bytesRead = await _shellStream.ReadAsync(buffer, 0, buffer.Length, token);
                 if (bytesRead == 0) break;
                 string text = Encoding.UTF8.GetString(buffer, 0, bytesRead);
 
@@ -722,47 +848,83 @@ public sealed partial class TerminalControl : UserControl
                     _expectTcs?.TrySetResult(true);
                 }
             }
-            SendToTerminal("\r\n\x1b[33mSession disconnected.\x1b[0m\r\n");
+
+            if (!token.IsCancellationRequested && !_isClosed)
+            {
+                SendToTerminal("\r\n\x1b[33mSession disconnected.\x1b[0m\r\n");
+            }
         }
         catch { }
     }
 
     private void SendToTerminal(string text)
     {
+        if (_isClosed) return;
+
         string base64Data = Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
-        DispatcherQueue.TryEnqueue(() => { _ = TerminalView.CoreWebView2.ExecuteScriptAsync($"window.writeToTerminal('{base64Data}');"); });
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed || TerminalView?.CoreWebView2 == null) return;
+            try
+            {
+                _ = TerminalView.CoreWebView2.ExecuteScriptAsync($"window.writeToTerminal('{base64Data}');");
+            }
+            catch { }
+        });
     }
 
     public void CloseSession()
     {
+        if (_isClosed) return;
+        _isClosed = true;
+
         try
         {
+            _sessionCts.Cancel();
             _antiIdleCts.Cancel();
+        }
+        catch { }
 
-            if (_logWriter != null)
+        lock (_logLock)
+        {
+            try
             {
-                if (!string.IsNullOrEmpty(_pendingActiveLogLine))
+                if (_logWriter != null)
                 {
-                    _logWriter.WriteLine(FormatAndRedactLogLine(_pendingActiveLogLine));
-                    _pendingActiveLogLine = "";
-                }
+                    if (!string.IsNullOrEmpty(_pendingActiveLogLine))
+                    {
+                        _logWriter.WriteLine(FormatAndRedactLogLine(_pendingActiveLogLine));
+                        _pendingActiveLogLine = "";
+                    }
 
-                if (_config.AppendDataToLog && !string.IsNullOrWhiteSpace(_config.LogDisconnectString))
-                {
-                    _logWriter.WriteLine(ApplyLogSubstitutions(_config.LogDisconnectString));
+                    if (_config.AppendDataToLog && !string.IsNullOrWhiteSpace(_config.LogDisconnectString))
+                    {
+                        _logWriter.WriteLine(ApplyLogSubstitutions(_config.LogDisconnectString));
+                    }
+
+                    _logWriter.Dispose();
+                    _logWriter = null;
                 }
             }
+            catch { }
+        }
 
-            _logWriter?.Dispose();
-            _shellStream?.Dispose();
+        try { _shellStream?.Dispose(); } catch { }
+        try
+        {
             if (_sshClient != null && _sshClient.IsConnected) _sshClient.Disconnect();
             _sshClient?.Dispose();
         }
         catch { }
+
+        try { _antiIdleCts.Dispose(); } catch { }
+        try { _sessionCts.Dispose(); } catch { }
     }
 
     private async Task HandlePasteAsync()
     {
+        if (_isClosed) return;
+
         try
         {
             var dataPackageView = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
@@ -771,7 +933,7 @@ public sealed partial class TerminalControl : UserControl
                 string text = await dataPackageView.GetTextAsync();
                 text = text.Replace("\r\n", "\n");
 
-                if (_shellStream != null && _shellStream.CanWrite)
+                if (!_isClosed && _shellStream != null && _shellStream.CanWrite)
                 {
                     var bytes = Encoding.UTF8.GetBytes(text);
                     _shellStream.Write(bytes, 0, bytes.Length);
@@ -787,76 +949,16 @@ public sealed partial class TerminalControl : UserControl
         _config = newCfg;
         StartAntiIdle(_config);
 
-        string fontName = "Consolas";
-        int fontSize = 11;
+        if (_isClosed || TerminalView?.CoreWebView2 == null)
+            return;
 
-        if (!string.IsNullOrWhiteSpace(_config.TermFont))
+        try
         {
-            int lastSpace = _config.TermFont.LastIndexOf(' ');
-            if (lastSpace > 0 && int.TryParse(_config.TermFont.Substring(lastSpace + 1), out int parsedSize))
-            {
-                fontName = _config.TermFont.Substring(0, lastSpace).Trim();
-                fontSize = parsedSize;
-            }
-            else fontName = _config.TermFont;
+            await TerminalView.CoreWebView2.ExecuteScriptAsync(BuildAppearanceScript(_config, isInitialLoad: false));
         }
-
-        string fg = _config.TermForeground ?? "#D0D0D0";
-        string bg = _config.TermBackground ?? "#101010";
-        string palette = _config.TermPalette ?? "None";
-        string ansiColors = "";
-        string selectionBg = "";
-
-        if (palette == "Tango")
+        catch (Exception ex)
         {
-            ansiColors = "black: '#2e3436', red: '#cc0000', green: '#4e9a06', yellow: '#c4a000', blue: '#3465a4', magenta: '#75507b', cyan: '#06989a', white: '#d3d7cf', brightBlack: '#555753', brightRed: '#ef2929', brightGreen: '#8ae234', brightYellow: '#fce94f', brightBlue: '#729fcf', brightMagenta: '#ad7fa8', brightCyan: '#34e2e2', brightWhite: '#eeeeec', ";
-            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
+            Debug.WriteLine($"Live appearance update failed: {ex.Message}");
         }
-        else if (palette == "XTerm")
-        {
-            ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000ee', magenta: '#cd00cd', cyan: '#00cdcd', white: '#e5e5e5', brightBlack: '#7f7f7f', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#5c5cff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
-            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-        }
-        else if (palette == "Rxvt")
-        {
-            ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000cd', magenta: '#cd00cd', cyan: '#00cdcd', white: '#faebd7', brightBlack: '#404040', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#0000ff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
-            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-        }
-        else
-        {
-            selectionBg = IsLightColor(bg)
-                ? "selectionBackground: 'rgba(0, 0, 0, 0.25)',"
-                : "selectionBackground: 'rgba(255, 255, 255, 0.25)',";
-        }
-
-        // Encode user-provided configuration strings safely
-        string safeFontName = System.Text.Json.JsonSerializer.Serialize($"{fontName}, Consolas, monospace");
-        string safeBg = System.Text.Json.JsonSerializer.Serialize(bg);
-        string safeFg = System.Text.Json.JsonSerializer.Serialize(fg);
-
-        string script = $@"
-        if (typeof term !== 'undefined') {{
-            term.options.fontFamily = {safeFontName};
-            term.options.fontSize = {fontSize};
-            
-            term.options.theme = {{ 
-                {ansiColors} 
-                {selectionBg}
-                background: {safeBg}, 
-                foreground: {safeFg},
-                cursor: {safeFg},
-                cursorAccent: {safeBg}
-            }};
-            
-            document.body.style.backgroundColor = {safeBg};
-            
-            if (typeof fitAddon !== 'undefined') {{
-                fitAddon.fit();
-                window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
-            }}
-        }}
-    ";
-
-        await TerminalView.CoreWebView2.ExecuteScriptAsync(script);
     }
 }

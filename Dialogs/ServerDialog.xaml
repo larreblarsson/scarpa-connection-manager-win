@@ -43,7 +43,6 @@
                         <FontIcon Glyph="&#xE836;"/>
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <!-- COMBINED NETWORK TAB -->
                 <NavigationViewItem Tag="Network" Content="Network">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE968;"/>
@@ -59,7 +58,7 @@
                         <StackPanel x:Name="GeneralPage" Spacing="16">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="General" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="Basic connection settings and credentials." Foreground="Gray" FontSize="12" />
+                                <TextBlock Text="Basic connection settings and credentials." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                             </StackPanel>
 
                             <TextBox x:Name="NameBox" Header="Display name" />
@@ -116,96 +115,93 @@
                             <ToggleSwitch x:Name="EnableLoggingSwitch" Header="Enable session logging" />
 
                             <ContentControl IsEnabled="{x:Bind EnableLoggingSwitch.IsOn, Mode=OneWay}"
-                                HorizontalContentAlignment="Stretch"
-                                IsTabStop="False">
-                                                <StackPanel Spacing="16">
-                                                    <TextBlock Text="Log file path" Margin="0,0,0,-12" />
-                                                    <Grid ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBox x:Name="LogPathTextBox" PlaceholderText="C:\Logs\session.txt" Grid.Column="0" VerticalAlignment="Center" />
-                                                        <Button Content="Browse" Click="BrowseLogPath_Click" Grid.Column="1" VerticalAlignment="Center" />
-                                                    </Grid>
-
-                                                    <StackPanel Orientation="Horizontal" Spacing="15">
-                                                        <TextBlock Text="Mode:" VerticalAlignment="Center" />
-                                                        <RadioButton x:Name="AppendRadio" Content="Append to file" GroupName="LogMode" />
-                                                        <RadioButton x:Name="OverwriteRadio" Content="Overwrite file" GroupName="LogMode" />
-                                                    </StackPanel>
-
-                                                    <StackPanel Spacing="8" Margin="0,8,0,0">
-                                                        <CheckBox x:Name="AppendDataCheck" Content="Append Data to Log" MinWidth="0" />
-                                                        <ContentControl IsEnabled="{x:Bind (x:Boolean)AppendDataCheck.IsChecked, Mode=OneWay}"
                                             HorizontalContentAlignment="Stretch"
                                             IsTabStop="False">
-                                                            <Grid ColumnSpacing="12" RowSpacing="12" Margin="24,0,0,0">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="100" />
-                                                                    <ColumnDefinition Width="*" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <Grid.RowDefinitions>
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                </Grid.RowDefinitions>
-                                                                <TextBlock Text="At connect:" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" />
-                                                                <TextBox x:Name="LogConnectBox" Grid.Row="0" Grid.Column="1" />
-                                                                <TextBlock Text="At disconnect:" Grid.Row="1" Grid.Column="0" VerticalAlignment="Center" />
-                                                                <TextBox x:Name="LogDisconnectBox" Grid.Row="1" Grid.Column="1" />
-                                                                <TextBlock Text="On each line:" Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" />
-                                                                <TextBox x:Name="LogEachLineBox" Grid.Row="2" Grid.Column="1" />
-                                                            </Grid>
-                                                        </ContentControl>
-                                                        <TextBlock Text="Substitutions: %H=Hostname, %S=Session Name, %Y=Year, %M=Month, %D=Day, %h=Hour, %m=Min, %s=Sec.&#x0a;Use \n for newline." 
-                                       Foreground="Gray" FontSize="12" TextWrapping="Wrap" Margin="24,4,0,0" />
+                                <StackPanel Spacing="16">
+                                    <TextBlock Text="Log file path" Margin="0,0,0,-12" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="LogPathTextBox" PlaceholderText="C:\Logs\session.txt" Grid.Column="0" VerticalAlignment="Center" />
+                                        <Button Content="Browse" Click="BrowseLogPath_Click" Grid.Column="1" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="15">
+                                        <TextBlock Text="Mode:" VerticalAlignment="Center" />
+                                        <RadioButton x:Name="AppendRadio" Content="Append to file" GroupName="LogMode" />
+                                        <RadioButton x:Name="OverwriteRadio" Content="Overwrite file" GroupName="LogMode" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="8" Margin="0,8,0,0">
+                                        <CheckBox x:Name="AppendDataCheck" Content="Append Data to Log" MinWidth="0" />
+                                        <ContentControl IsEnabled="{x:Bind (x:Boolean)AppendDataCheck.IsChecked, Mode=OneWay}"
+                                                        HorizontalContentAlignment="Stretch"
+                                                        IsTabStop="False">
+                                            <Grid ColumnSpacing="12" RowSpacing="12" Margin="24,0,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="100" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Text="At connect:" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" />
+                                                <TextBox x:Name="LogConnectBox" Grid.Row="0" Grid.Column="1" />
+                                                <TextBlock Text="At disconnect:" Grid.Row="1" Grid.Column="0" VerticalAlignment="Center" />
+                                                <TextBox x:Name="LogDisconnectBox" Grid.Row="1" Grid.Column="1" />
+                                                <TextBlock Text="On each line:" Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" />
+                                                <TextBox x:Name="LogEachLineBox" Grid.Row="2" Grid.Column="1" />
+                                            </Grid>
+                                        </ContentControl>
+                                        <TextBlock Text="Substitutions: %H=Hostname, %S=Session Name, %Y=Year, %M=Month, %D=Day, %h=Hour, %m=Min, %s=Sec.&#x0a;Use \n for newline." 
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="24,4,0,0" />
                                     </StackPanel>
                                 </StackPanel>
                             </ContentControl>
 
+                            <!-- Anti-idle Section -->
+                            <StackPanel Spacing="8" Margin="0,16,0,0">
+                                <TextBlock Text="Anti-idle" FontWeight="SemiBold" />
 
-                         <!-- Anti-idle Section -->
-                         <StackPanel Spacing="8" Margin="0,16,0,0">
-                             <TextBlock Text="Anti-idle" FontWeight="SemiBold" />
-                             
-                             <!-- ROW 1: Action Selection -->
-                             <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                     <CheckBox x:Name="AntiIdleCheck"
-                                         Content="Send string:"
-                                         VerticalAlignment="Center"
-                                         MinWidth="0"
-                                         Checked="AntiIdleOption_Changed"
-                                         Unchecked="AntiIdleOption_Changed" />
-                                      <TextBox x:Name="AntiIdleStringBox" Width="60" VerticalAlignment="Center" />
-                                  </StackPanel>
-                                  <CheckBox x:Name="AntiIdleNoOpCheck"
-                                      Content="Use NO-OP instead"
-                                      VerticalAlignment="Center"
-                                      Checked="AntiIdleOption_Changed"
-                                      Unchecked="AntiIdleOption_Changed" />
-                              </StackPanel>
-                             
-                             <!-- ROW 2: Interval Settings -->
-                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                 <TextBlock Text="Execute every" VerticalAlignment="Center" />
-                                 <NumberBox x:Name="AntiIdleIntervalBox"
-                                     MinWidth="150"
-                                     Width="150"
-                                     Minimum="1"
-                                     Maximum="3600"
-                                     SpinButtonPlacementMode="Inline" />
-                                  <TextBlock Text="seconds" VerticalAlignment="Center" />
-                             </StackPanel>
-                         </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <CheckBox x:Name="AntiIdleCheck"
+                                                  Content="Send string:"
+                                                  VerticalAlignment="Center"
+                                                  MinWidth="0"
+                                                  Checked="AntiIdleOption_Changed"
+                                                  Unchecked="AntiIdleOption_Changed" />
+                                        <TextBox x:Name="AntiIdleStringBox" Width="60" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="AntiIdleNoOpCheck"
+                                              Content="Use NO-OP instead"
+                                              VerticalAlignment="Center"
+                                              Checked="AntiIdleOption_Changed"
+                                              Unchecked="AntiIdleOption_Changed" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <TextBlock Text="Execute every" VerticalAlignment="Center" />
+                                    <NumberBox x:Name="AntiIdleIntervalBox"
+                                               MinWidth="150"
+                                               Width="150"
+                                               Minimum="1"
+                                               Maximum="3600"
+                                               SpinButtonPlacementMode="Inline" />
+                                    <TextBlock Text="seconds" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
 
                             <!-- Scrollback Buffer Section -->
                             <StackPanel Spacing="8" Margin="0,16,0,0">
                                 <TextBlock Text="Scrollback Buffer" FontWeight="SemiBold" />
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock Text="Lines:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                    <NumberBox x:Name="TermScrollbackBox" SpinButtonPlacementMode="Inline" SmallChange="1000" LargeChange="5000" Width="180" VerticalAlignment="Center" />
+                                    <NumberBox x:Name="TermScrollbackBox" Minimum="100" Maximum="1000000" SpinButtonPlacementMode="Inline" SmallChange="1000" LargeChange="5000" Width="180" VerticalAlignment="Center" />
                                 </StackPanel>
                             </StackPanel>
 
@@ -228,10 +224,10 @@
                         <StackPanel x:Name="LoginActionPage" Visibility="Collapsed" Spacing="16">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Login Actions" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="Automate commands after connecting." Foreground="Gray" FontSize="12" />
+                                <TextBlock Text="Automate commands after connecting." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                             </StackPanel>
 
-                            <ListView x:Name="LoginActionList" Height="180" BorderBrush="Gray" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="White">
+                            <ListView x:Name="LoginActionList" Height="180" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                                 <ListView.Header>
                                     <Grid Padding="12,8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Background="Transparent">
                                         <Grid.ColumnDefinitions>
@@ -240,10 +236,9 @@
                                             <ColumnDefinition Width="3*"/>
                                             <ColumnDefinition Width="1*"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Expect" FontWeight="SemiBold" Foreground="Gray" Grid.Column="0"/>
-                                        <!-- Empty column for the arrow -->
-                                        <TextBlock Text="Send" FontWeight="SemiBold" Foreground="Gray" Grid.Column="2"/>
-                                        <TextBlock Text="Timeout" FontWeight="SemiBold" Foreground="Gray" Grid.Column="3" HorizontalAlignment="Right"/>
+                                        <TextBlock Text="Expect" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="0"/>
+                                        <TextBlock Text="Send" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="2"/>
+                                        <TextBlock Text="Timeout" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="3" HorizontalAlignment="Right"/>
                                     </Grid>
                                 </ListView.Header>
                                 <ListView.ItemTemplate>
@@ -257,9 +252,9 @@
                                             </Grid.ColumnDefinitions>
 
                                             <TextBlock Text="{Binding Expect}" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Padding="0,0,10,0"/>
-                                            <TextBlock Text="→" Grid.Column="1" VerticalAlignment="Center" Foreground="Gray" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="→" Grid.Column="1" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                                             <TextBlock Text="{Binding Send}" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Padding="10,0,10,0"/>
-                                            <TextBlock Text="{Binding Timeout}" Grid.Column="3" VerticalAlignment="Center" Foreground="Gray" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="{Binding Timeout}" Grid.Column="3" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right"/>
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
@@ -278,7 +273,7 @@
                         <StackPanel x:Name="AppearancePage" Spacing="16" Visibility="Collapsed">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Appearance" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="Customize terminal colors, fonts, and themes." Foreground="Gray" FontSize="12" />
+                                <TextBlock Text="Customize terminal colors, fonts, and themes." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                             </StackPanel>
                             <Grid RowSpacing="16" ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -350,12 +345,11 @@
                                         <ColumnDefinition Width="90" />
                                     </Grid.ColumnDefinitions>
                                     <ComboBox x:Name="TermFontBox"
-                                        Grid.Column="0"
-                                        HorizontalAlignment="Stretch"
-                                        IsEditable="True"
-                                        ToolTipService.ToolTip="Select or type a font" />
-                                    
-                                    
+                                              Grid.Column="0"
+                                              HorizontalAlignment="Stretch"
+                                              IsEditable="True"
+                                              ToolTipService.ToolTip="Select or type a font" />
+
                                     <ComboBox x:Name="TermFontSizeBox" Grid.Column="1" HorizontalAlignment="Stretch" IsEditable="True" ToolTipService.ToolTip="Font Size">
                                         <x:String>8</x:String>
                                         <x:String>9</x:String>
@@ -386,11 +380,11 @@
                         <StackPanel x:Name="RdpPage" Spacing="16" Visibility="Collapsed">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Remote Desktop (RDP)" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock Text="Settings for Windows Remote Desktop connections." Foreground="Gray" FontSize="12" />
+                                <TextBlock Text="Settings for Windows Remote Desktop connections." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                             </StackPanel>
 
                             <ToggleSwitch x:Name="RdpEnabledSwitch" Header="Enable Remote Desktop (RDP)" />
-                            
+
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="100" />
@@ -423,7 +417,7 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- 6. NETWORK & ROUTING PAGE (Merged Port Forwarding & Jump Hosts) -->
+                        <!-- 6. NETWORK & ROUTING PAGE -->
                         <StackPanel x:Name="NetworkPage" Visibility="Collapsed" Spacing="16">
                             <TextBlock Text="Network &amp; Routing" Style="{StaticResource SubtitleTextBlockStyle}" />
 
@@ -431,10 +425,10 @@
                             <StackPanel Spacing="8">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Port Forwarding Rules" FontWeight="SemiBold" />
-                                    <TextBlock Text="Map local ports to remote destinations through this connection." Foreground="Gray" FontSize="12" />
+                                    <TextBlock Text="Map local ports to remote destinations through this connection." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                                 </StackPanel>
 
-                                <ListView x:Name="PortForwardList" Height="150" BorderBrush="Gray" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="White">
+                                <ListView x:Name="PortForwardList" Height="150" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                                     <ListView.Header>
                                         <Grid Padding="12,8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Background="Transparent">
                                             <Grid.ColumnDefinitions>
@@ -443,10 +437,10 @@
                                                 <ColumnDefinition Width="1.2*"/>
                                                 <ColumnDefinition Width="2*"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Name" FontWeight="SemiBold" Foreground="Gray" Grid.Column="0"/>
-                                            <TextBlock Text="Type" FontWeight="SemiBold" Foreground="Gray" Grid.Column="1"/>
-                                            <TextBlock Text="Source Port" FontWeight="SemiBold" Foreground="Gray" Grid.Column="2"/>
-                                            <TextBlock Text="Destination" FontWeight="SemiBold" Foreground="Gray" Grid.Column="3"/>
+                                            <TextBlock Text="Name" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="0"/>
+                                            <TextBlock Text="Type" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="1"/>
+                                            <TextBlock Text="Source Port" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="2"/>
+                                            <TextBlock Text="Destination" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="3"/>
                                         </Grid>
                                     </ListView.Header>
                                     <ListView.ItemTemplate>
@@ -459,16 +453,10 @@
                                                     <ColumnDefinition Width="2*"/>
                                                 </Grid.ColumnDefinitions>
 
-                                                <!-- Binds to "Name" (e.g., Stina) -->
                                                 <TextBlock Text="{Binding Name}" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Padding="0,0,10,0"/>
-
-                                                <!-- Binds to "Type" (e.g., Local) -->
                                                 <TextBlock Text="{Binding Type}" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Padding="0,0,10,0"/>
-
-                                                <!-- Binds to "SourcePort" -->
                                                 <TextBlock Text="{Binding SourcePort}" Grid.Column="2" VerticalAlignment="Center" Padding="0,0,10,0"/>
 
-                                                <!-- Combines Host and Port side-by-side -->
                                                 <StackPanel Orientation="Horizontal" Grid.Column="3" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding DestinationHost}" TextTrimming="CharacterEllipsis"/>
                                                     <TextBlock Text=":" Margin="2,0"/>
@@ -485,18 +473,17 @@
                                     <Button Content="Delete" Click="PortForward_Delete_Click" Width="70" />
                                 </StackPanel>
                             </StackPanel>
-                            
-                            <!-- Visual Divider -->
+
                             <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,8" />
 
                             <!-- Jump Hosts Section -->
                             <StackPanel Spacing="8">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="SSH Jump Hosts" FontWeight="SemiBold" />
-                                    <TextBlock Text="Routes your connection through these servers before reaching the destination." Foreground="Gray" FontSize="12" />
+                                    <TextBlock Text="Routes your connection through these servers before reaching the destination." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                                 </StackPanel>
 
-                                <ListView x:Name="JumpHostsList" Height="150" BorderBrush="Gray" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="White">
+                                <ListView x:Name="JumpHostsList" Height="150" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                                     <ListView.Header>
                                         <Grid Padding="12,8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Background="Transparent">
                                             <Grid.ColumnDefinitions>
@@ -505,10 +492,10 @@
                                                 <ColumnDefinition Width="2*"/>
                                                 <ColumnDefinition Width="2*"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Host" FontWeight="SemiBold" Foreground="Gray" Grid.Column="0"/>
-                                            <TextBlock Text="Port" FontWeight="SemiBold" Foreground="Gray" Grid.Column="1"/>
-                                            <TextBlock Text="User" FontWeight="SemiBold" Foreground="Gray" Grid.Column="2"/>
-                                            <TextBlock Text="Password" FontWeight="SemiBold" Foreground="Gray" Grid.Column="3"/>
+                                            <TextBlock Text="Host" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="0"/>
+                                            <TextBlock Text="Port" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="1"/>
+                                            <TextBlock Text="User" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="2"/>
+                                            <TextBlock Text="Password" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Grid.Column="3"/>
                                         </Grid>
                                     </ListView.Header>
                                     <ListView.ItemTemplate>
@@ -523,7 +510,7 @@
                                                 <TextBlock Text="{Binding Host}" Grid.Column="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Padding="0,0,10,0"/>
                                                 <TextBlock Text="{Binding Port}" Grid.Column="1" VerticalAlignment="Center"/>
                                                 <TextBlock Text="{Binding User}" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Padding="0,0,10,0"/>
-                                                <TextBlock Text="••••••••" Grid.Column="3" VerticalAlignment="Center" Foreground="Gray"/>
+                                                <TextBlock Text="••••••••" Grid.Column="3" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
@@ -543,7 +530,7 @@
             </Border>
         </NavigationView>
 
-        <!-- New Action Buttons attached to the Window -->
+        <!-- Action Buttons attached to the Window -->
         <Border Grid.Row="1" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="24,16" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
                 <Button Content="Save" Style="{ThemeResource AccentButtonStyle}" Click="Save_Click" Width="100"/>

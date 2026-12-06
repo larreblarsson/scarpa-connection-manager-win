@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using ScarpaConnectionManager.Models;
@@ -10,8 +11,8 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace scarpa_connection_manager_win.Dialogs;
 
@@ -177,6 +178,8 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     private string _remoteSortColumn = "Name";
     private bool _remoteSortAscending = true;
     private bool _isShowingWarning = false;
+    private bool _isDialogOpen = false; 
+    private volatile bool _isClosed = false;
     private string _typeToFindBuffer = "";
     private DispatcherTimer _typeToFindTimer;
 
@@ -311,51 +314,82 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         }
     }
 
-    private static readonly Dictionary<string, Microsoft.UI.Xaml.Media.Imaging.BitmapImage> _iconCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Microsoft.UI.Xaml.Media.Imaging.BitmapImage> _iconCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<Microsoft.UI.Xaml.Media.Imaging.BitmapImage?>> _iconLoadTasks = new();
 
-    private async Task LoadFileIconAsync(FileItem item)
-    {
-        if (item.IsDirectory) return;
+    private async Task LoadFileIconAsync(FileItem item)
+    {
+        if (item.IsDirectory || _isClosed) return;
 
-        string ext = Path.GetExtension(item.Name).ToLowerInvariant();
-        if (string.IsNullOrEmpty(ext)) ext = ".blank";
+        string ext = Path.GetExtension(item.Name).ToLowerInvariant();
+        if (string.IsNullOrEmpty(ext)) ext = ".blank";
 
-        // 1. Check if we already loaded this extension in memory
-        if (_iconCache.TryGetValue(ext, out var cachedIcon))
-        {
-            DispatcherQueue.TryEnqueue(() => item.ImageIcon = cachedIcon);
-            return;
-        }
+        if (_iconCache.TryGetValue(ext, out var cachedIcon))
+        {
+            DispatcherQueue.TryEnqueue(() => { if (!_isClosed) item.ImageIcon = cachedIcon; });
+            return;
+        }
 
-        try
-        {
-            // 2. Create a dummy zero-byte file in Temp to trick Windows into handing over the exact shell icon
-            string tempFile = Path.Combine(Path.GetTempPath(), $"scarpa_icon_dummy{ext}");
-            if (!File.Exists(tempFile)) File.WriteAllBytes(tempFile, Array.Empty<byte>());
+        var loadTask = _iconLoadTasks.GetOrAdd(ext, extension => ExtractExtensionIconAsync(extension));
+        var bitmap = await loadTask;
+        if (bitmap != null && !_isClosed)
+        {
+            DispatcherQueue.TryEnqueue(() => { if (!_isClosed) item.ImageIcon = bitmap; });
+        }
+    }
 
-            var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(tempFile);
-            var thumbnail = await storageFile.GetThumbnailAsync(
-                Windows.Storage.FileProperties.ThumbnailMode.ListView,
-                24,
-                Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
+    private async Task<Microsoft.UI.Xaml.Media.Imaging.BitmapImage?> ExtractExtensionIconAsync(string ext)
+    {
+        try
+        {
+            string tempFile = Path.Combine(Path.GetTempPath(), $"scarpa_icon_dummy{ext}");
+            if (!File.Exists(tempFile))
+            {
+                using var fs = new FileStream(tempFile, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+            }
 
-            if (thumbnail != null)
-            {
-                // 3. Send the thumbnail back to the UI Thread to update the image
-                DispatcherQueue.TryEnqueue(async () =>
-                {
-                    if (!_iconCache.ContainsKey(ext))
-                    {
-                        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-                        await bitmap.SetSourceAsync(thumbnail);
-                        _iconCache[ext] = bitmap;
-                    }
-                    item.ImageIcon = _iconCache[ext];
-                });
-            }
-        }
-        catch { /* Fails silently and leaves the default File FontIcon visible */ }
-    }
+            var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(tempFile);
+            using var thumbnail = await storageFile.GetThumbnailAsync(
+                Windows.Storage.FileProperties.ThumbnailMode.ListView,
+                24,
+                Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
+
+            if (thumbnail == null || _isClosed) return null;
+
+            var tcs = new TaskCompletionSource<Microsoft.UI.Xaml.Media.Imaging.BitmapImage?>();
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                try
+                {
+                    if (_isClosed) { tcs.TrySetResult(null); return; }
+                    if (_iconCache.TryGetValue(ext, out var existing))
+                    {
+                        tcs.TrySetResult(existing);
+                        return;
+                    }
+
+                    var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+                    await bitmap.SetSourceAsync(thumbnail);
+                    _iconCache[ext] = bitmap;
+                    tcs.TrySetResult(bitmap);
+                }
+                catch
+                {
+                    tcs.TrySetResult(null);
+                }
+            });
+
+            return await tcs.Task;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            _iconLoadTasks.TryRemove(ext, out _);
+        }
+    }
 
     // --- Directory Loading ---
     private void LoadLocalDirectory(string path)
@@ -454,72 +488,74 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     private void LoadRemoteDirectory(string path)
-    {
-        if (!_sftpService.IsConnected) return;
+    {
+        if (_isClosed || !_sftpService.IsConnected) return;
 
-        try
-        {
-            var files = _sftpService.List(path);
+        try
+        {
+            var files = _sftpService.List(path);
 
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _remoteFiles.Clear();
-                _currentRemotePath = path;
-                UpdateBreadcrumbs(RemotePathContainer, path, false);
+            if (_isClosed) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed) return;
 
-                if (path != "/")
-                {
-                    string parentPath = path.Substring(0, path.LastIndexOf('/'));
-                    if (string.IsNullOrEmpty(parentPath)) parentPath = "/";
+                _remoteFiles.Clear();
+                _currentRemotePath = path;
+                UpdateBreadcrumbs(RemotePathContainer, path, false);
 
-                    _remoteFiles.Add(new FileItem
-                    {
-                        Name = "..",
-                        FullPath = parentPath,
-                        IsDirectory = true,
-                        ShowDate = _showDateCol,
-                        ShowType = _showTypeCol,
-                        ShowSize = _showSizeCol
-                    });
-                }
+                if (path != "/")
+                {
+                    string parentPath = GetRemoteParentPath(path);
 
-                foreach (var f in files.Where(x => x.Name != "." && x.Name != "..").OrderByDescending(x => x.IsDirectory).ThenBy(x => x.Name))
-                {
-                    // Extracted into a variable so we can pass it to the icon loader
-                    var newRemoteItem = new FileItem
-                    {
-                        Name = f.Name,
-                        FullPath = f.FullName,
-                        IsDirectory = f.IsDirectory,
-                        LastModified = f.LastWriteTime,
-                        Size = f.Length,
-                        ShowDate = _showDateCol,
-                        ShowType = _showTypeCol,
-                        ShowSize = _showSizeCol
-                    };
+                    _remoteFiles.Add(new FileItem
+                    {
+                        Name = "..",
+                        FullPath = parentPath,
+                        IsDirectory = true,
+                        ShowDate = _showDateCol,
+                        ShowType = _showTypeCol,
+                        ShowSize = _showSizeCol
+                    });
+                }
 
-                    _remoteFiles.Add(newRemoteItem);
+                foreach (var f in files.Where(x => x.Name != "." && x.Name != "..").OrderByDescending(x => x.IsDirectory).ThenBy(x => x.Name))
+                {
+                    var newRemoteItem = new FileItem
+                    {
+                        Name = f.Name,
+                        FullPath = f.FullName,
+                        IsDirectory = f.IsDirectory,
+                        LastModified = f.LastWriteTime,
+                        Size = f.Length,
+                        ShowDate = _showDateCol,
+                        ShowType = _showTypeCol,
+                        ShowSize = _showSizeCol
+                    };
 
-                    // Trigger the native icon extraction if it's a file, not a directory
-                    if (!newRemoteItem.IsDirectory)
-                    {
-                        _ = LoadFileIconAsync(newRemoteItem);
-                    }
-                }
+                    _remoteFiles.Add(newRemoteItem);
+
+                    if (!newRemoteItem.IsDirectory)
+                    {
+                        _ = LoadFileIconAsync(newRemoteItem);
+                    }
+                }
                 UpdateToolbarButtonsState();
-            });
-        }
-        catch (Exception ex)
-        {
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                RemotePathContainer.Children.Clear();
-                RemotePathContainer.Children.Add(new TextBlock { Text = $"Error: {ex.Message}", Foreground = new SolidColorBrush(Microsoft.UI.Colors.Red) });
-            });
-        }
-    }
+            });
+        }
+        catch (Exception ex)
+        {
+            if (_isClosed) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed) return;
+                RemotePathContainer.Children.Clear();
+                RemotePathContainer.Children.Add(new TextBlock { Text = $"Error: {ex.Message}", Foreground = new SolidColorBrush(Microsoft.UI.Colors.Red) });
+            });
+        }
+    }
 
-    private async void FileList_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    private async void FileList_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (sender is not ListView listView) return;
         var selected = listView.SelectedItem as FileItem;
@@ -598,13 +634,12 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         var dispatcher = this.DispatcherQueue;
         var xamlRoot = this.Content?.XamlRoot;
 
-        if (xamlRoot == null) return;
+        if (xamlRoot == null || _isClosed) return;
 
         await Task.Run(async () =>
         {
             try
             {
-                // 1. Keep your UI update so the user sees what is happening
                 if (!string.IsNullOrEmpty(cfg.JumpServerId))
                 {
                     var jumpServer = JumpServerService.ResolveJumpServer(cfg, _allServers);
@@ -612,6 +647,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                     {
                         dispatcher.TryEnqueue(() =>
                         {
+                            if (_isClosed) return;
                             RemotePathContainer.Children.Clear();
                             RemotePathContainer.Children.Add(new TextBlock
                             {
@@ -622,20 +658,33 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                     }
                 }
 
-                // 2. Use the new centralized method for the actual heavy lifting
                 var (targetConfig, tunnel) = await JumpServerService.PrepareConnectionAsync(cfg, _allServers);
 
-                // 3. Store the tunnel so SftpWindow_Closed can clean it up later
+                if (_isClosed)
+                {
+                    tunnel?.Dispose();
+                    return;
+                }
+
                 _activeJumpTunnel = tunnel;
 
-                // 4. Connect to the final target (which is now properly routed)
-                _sftpService.Connect(targetConfig, targetConfig.Password.ToPlainString(), dispatcher, xamlRoot);
+                _sftpService.Connect(targetConfig, targetConfig.Password?.ToPlainString() ?? "", dispatcher, xamlRoot);
+
+                if (_isClosed)
+                {
+                    _sftpService.Dispose();
+                    _activeJumpTunnel?.Dispose();
+                    return;
+                }
+
                 LoadRemoteDirectory(_sftpService.WorkingDirectory);
             }
             catch (Exception ex)
             {
+                if (_isClosed) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (_isClosed) return;
                     RemotePathContainer.Children.Clear();
                     RemotePathContainer.Children.Add(new TextBlock
                     {
@@ -656,6 +705,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         string targetDir = _currentRemotePath == "/" ? "" : _currentRemotePath;
         await PerformTransferAsync($"Uploading {selected.Count} item(s)...", async () =>
         {
+            var token = _cancellationTokenSource?.Token ?? System.Threading.CancellationToken.None;
             string listPath = string.IsNullOrEmpty(targetDir) ? "/" : targetDir;
             var existingRemote = _sftpService.List(listPath).ToList();
 
@@ -665,8 +715,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
             foreach (var item in selected)
             {
-                // Stop processing next files if canceled
-                if (_cancellationTokenSource?.Token.IsCancellationRequested == true) break;
+                if (token.IsCancellationRequested) break;
 
                 var conflict = existingRemote.FirstOrDefault(x => x.Name == item.Name);
                 if (conflict != null)
@@ -679,17 +728,15 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 {
                     _sftpService.Upload(item.FullPath, $"{targetDir}/{item.Name}", (transferredBytes) =>
                     {
-                        // 1. Physically pause the network stream by trapping the thread in a loop
+                        // 1. Physically pause the network stream, but exit cleanly if canceled
                         while (_isPaused)
                         {
+                            if (token.IsCancellationRequested) return;
                             System.Threading.Thread.Sleep(100);
-                            if (_cancellationTokenSource?.Token.IsCancellationRequested == true)
-                                throw new OperationCanceledException("Transfer canceled by user.");
                         }
 
-                        // 2. Sever the connection instantly if Cancel is clicked during transfer
-                        if (_cancellationTokenSource?.Token.IsCancellationRequested == true)
-                            throw new OperationCanceledException("Transfer canceled by user.");
+                        // 2. Do not throw on SSH.NET's background receive thread; CancellableStream throws on workTask
+                        if (token.IsCancellationRequested) return;
 
                         // 3. Throttle UI updates to 10 frames per second
                         if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)item.Size) return;
@@ -700,7 +747,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                         double mbTransferred = currentTransferred / 1048576.0;
                         double mbTotal = item.Size / 1048576.0;
                         UpdateProgress(percent, $"Uploading '{item.Name}' ({mbTransferred:F1} MB / {mbTotal:F1} MB)");
-                    });
+                    }, token);
 
                     bytesCompleted += item.Size;
                 }
@@ -711,7 +758,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
         });
 
-        LoadRemoteDirectory(_currentRemotePath);
+        if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
     }
 
     private async void Download_Click(object sender, RoutedEventArgs e)
@@ -722,14 +769,14 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         string targetDir = _currentLocalPath;
         await PerformTransferAsync($"Downloading {selected.Count} item(s)...", async () =>
         {
+            var token = _cancellationTokenSource?.Token ?? System.Threading.CancellationToken.None;
             long totalBytes = selected.Sum(x => x.Size > 0 ? x.Size : 0);
             long bytesCompleted = 0;
             DateTime lastUIUpdate = DateTime.MinValue;
 
             foreach (var item in selected)
             {
-                // Stop processing next files if canceled
-                if (_cancellationTokenSource?.Token.IsCancellationRequested == true) break;
+                if (token.IsCancellationRequested) break;
 
                 string target = Path.Combine(targetDir, item.Name);
                 if (File.Exists(target) || Directory.Exists(target))
@@ -743,17 +790,15 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 {
                     _sftpService.Download(item.FullPath, target, (transferredBytes) =>
                     {
-                        // 1. Physically pause the network stream by trapping the thread in a loop
+                        // 1. Physically pause the network stream, but exit cleanly if canceled
                         while (_isPaused)
                         {
+                            if (token.IsCancellationRequested) return;
                             System.Threading.Thread.Sleep(100);
-                            if (_cancellationTokenSource?.Token.IsCancellationRequested == true)
-                                throw new OperationCanceledException("Transfer canceled by user.");
                         }
 
-                        // 2. Sever the connection instantly if Cancel is clicked during transfer
-                        if (_cancellationTokenSource?.Token.IsCancellationRequested == true)
-                            throw new OperationCanceledException("Transfer canceled by user.");
+                        // 2. Do not throw on SSH.NET's background receive thread; CancellableStream throws on workTask
+                        if (token.IsCancellationRequested) return;
 
                         // 3. Throttle UI updates to 10 frames per second
                         if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)item.Size) return;
@@ -764,7 +809,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                         double mbTransferred = currentTransferred / 1048576.0;
                         double mbTotal = item.Size / 1048576.0;
                         UpdateProgress(percent, $"Downloading '{item.Name}' ({mbTransferred:F1} MB / {mbTotal:F1} MB)");
-                    });
+                    }, token);
 
                     bytesCompleted += item.Size;
                 }
@@ -775,69 +820,212 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
         });
 
-        LoadLocalDirectory(_currentLocalPath);
+        if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
+    }
+
+    private async void Resume_Click(object sender, RoutedEventArgs e)
+    {
+        var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
+
+        var selected = activeList.SelectedItems.OfType<FileItem>()
+                                 .Where(x => !x.IsDirectory && x.Name != "..").ToList();
+
+        if (selected.Count == 0 || !_sftpService.IsConnected) return;
+
+        if (_isLocalFocused)
+        {
+            string targetDir = _currentRemotePath == "/" ? "" : _currentRemotePath;
+            await PerformTransferAsync($"Resuming upload for {selected.Count} file(s)...", () =>
+            {
+                var token = _cancellationTokenSource?.Token ?? System.Threading.CancellationToken.None;
+                string listPath = string.IsNullOrEmpty(targetDir) ? "/" : targetDir;
+                var existingRemote = _sftpService.List(listPath).ToList();
+
+                long totalBytes = selected.Sum(x => x.Size > 0 ? x.Size : 0);
+                long bytesCompleted = 0;
+                DateTime lastUIUpdate = DateTime.MinValue;
+
+                foreach (var item in selected)
+                {
+                    if (token.IsCancellationRequested) break;
+
+                    var conflict = existingRemote.FirstOrDefault(x => x.Name == item.Name);
+
+                    // Centralized callback for both standard and resumed uploads
+                    Action<ulong> progressCallback = (transferredBytes) =>
+                    {
+                        while (_isPaused)
+                        {
+                            if (token.IsCancellationRequested) return;
+                            System.Threading.Thread.Sleep(100);
+                        }
+                        if (token.IsCancellationRequested) return;
+
+                        long remainingToTransfer = item.Size - (conflict?.Length ?? 0);
+                        if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)remainingToTransfer) return;
+                        lastUIUpdate = DateTime.Now;
+
+                        long currentTransferred = (long)transferredBytes;
+                        double percent = totalBytes > 0 ? ((bytesCompleted + currentTransferred) / (double)totalBytes) * 100 : 0;
+                        double mbTransferred = currentTransferred / 1048576.0;
+                        UpdateProgress(percent, $"Resuming '{item.Name}' (+{mbTransferred:F1} MB)");
+                    };
+
+                    if (conflict != null && conflict.Length < item.Size)
+                    {
+                        bytesCompleted += conflict.Length; // Offset the progress bar for the bytes we already have
+                        _sftpService.ResumeUpload(item.FullPath, $"{targetDir}/{item.Name}", conflict.Length, progressCallback, token);
+                        bytesCompleted += (item.Size - conflict.Length);
+                    }
+                    else if (conflict == null)
+                    {
+                        _sftpService.Upload(item.FullPath, $"{targetDir}/{item.Name}", progressCallback, token);
+                        bytesCompleted += item.Size;
+                    }
+                }
+            });
+            if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
+        }
+        else
+        {
+            string targetDir = _currentLocalPath;
+            await PerformTransferAsync($"Resuming download for {selected.Count} file(s)...", () =>
+            {
+                var token = _cancellationTokenSource?.Token ?? System.Threading.CancellationToken.None;
+                long totalBytes = selected.Sum(x => x.Size > 0 ? x.Size : 0);
+                long bytesCompleted = 0;
+                DateTime lastUIUpdate = DateTime.MinValue;
+
+                foreach (var item in selected)
+                {
+                    if (token.IsCancellationRequested) break;
+
+                    string target = Path.Combine(targetDir, item.Name);
+                    long localSize = File.Exists(target) ? new FileInfo(target).Length : 0;
+
+                    // Centralized callback for both standard and resumed downloads
+                    Action<ulong> progressCallback = (transferredBytes) =>
+                    {
+                        while (_isPaused)
+                        {
+                            if (token.IsCancellationRequested) return;
+                            System.Threading.Thread.Sleep(100);
+                        }
+                        if (token.IsCancellationRequested) return;
+
+                        long remainingToTransfer = item.Size - localSize;
+                        if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)remainingToTransfer) return;
+                        lastUIUpdate = DateTime.Now;
+
+                        long currentTransferred = (long)transferredBytes;
+                        double percent = totalBytes > 0 ? ((bytesCompleted + currentTransferred) / (double)totalBytes) * 100 : 0;
+                        double mbTransferred = currentTransferred / 1048576.0;
+                        UpdateProgress(percent, $"Resuming '{item.Name}' (+{mbTransferred:F1} MB)");
+                    };
+
+                    if (File.Exists(target) && localSize < item.Size)
+                    {
+                        bytesCompleted += localSize; // Offset the progress bar for the bytes we already have
+                        _sftpService.ResumeDownload(item.FullPath, target, localSize, progressCallback, token);
+                        bytesCompleted += (item.Size - localSize);
+                    }
+                    else if (!File.Exists(target))
+                    {
+                        _sftpService.Download(item.FullPath, target, progressCallback, token);
+                        bytesCompleted += item.Size;
+                    }
+                }
+            });
+            if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
+        }
+    }
+
+    private void ThrowIfCancelledOrWaitIfPaused()
+    {
+        while (_isPaused)
+        {
+            System.Threading.Thread.Sleep(100);
+            if (_cancellationTokenSource?.Token.IsCancellationRequested == true)
+                throw new OperationCanceledException("Transfer canceled by user.");
+        }
+
+        if (_cancellationTokenSource?.Token.IsCancellationRequested == true)
+            throw new OperationCanceledException("Transfer canceled by user.");
     }
 
     private void UploadRecursive(string localPath, string remotePath)
-    {
-        if (Directory.Exists(localPath))
-        {
-            try { _sftpService.CreateDirectory(remotePath); } catch { /* Ignore if exists */ }
-            foreach (var file in Directory.GetFiles(localPath))
-                _sftpService.Upload(file, $"{remotePath}/{Path.GetFileName(file)}");
-            foreach (var dir in Directory.GetDirectories(localPath))
-                UploadRecursive(dir, $"{remotePath}/{Path.GetFileName(dir)}");
-        }
-        else
-        {
-            _sftpService.Upload(localPath, remotePath);
-        }
-    }
+    {
+        ThrowIfCancelledOrWaitIfPaused();
 
-    private void DownloadRecursive(string remotePath, string localPath, bool isDirectory)
-    {
-        if (isDirectory)
-        {
-            Directory.CreateDirectory(localPath);
-            var items = _sftpService.List(remotePath);
-            foreach (var item in items)
-            {
-                if (item.Name == "." || item.Name == "..") continue;
-                DownloadRecursive(item.FullName, Path.Combine(localPath, item.Name), item.IsDirectory);
-            }
-        }
-        else
-        {
-            _sftpService.Download(remotePath, localPath);
-        }
-    }
+        if (Directory.Exists(localPath))
+        {
+            try { _sftpService.CreateDirectory(remotePath); } catch { /* Ignore if exists */ }
+            foreach (var file in Directory.GetFiles(localPath))
+            {
+                ThrowIfCancelledOrWaitIfPaused();
+                _sftpService.Upload(file, $"{remotePath}/{Path.GetFileName(file)}");
+            }
+            foreach (var dir in Directory.GetDirectories(localPath))
+                UploadRecursive(dir, $"{remotePath}/{Path.GetFileName(dir)}");
+        }
+        else
+        {
+            _sftpService.Upload(localPath, remotePath);
+        }
+    }
 
-    private async void NewFolder_Click(object sender, RoutedEventArgs e)
-    {
-        var targetCollection = _isLocalFocused ? _localFiles : _remoteFiles;
-        var targetListView = _isLocalFocused ? LocalFileList : RemoteFileList;
+    private void DownloadRecursive(string remotePath, string localPath, bool isDirectory)
+    {
+        ThrowIfCancelledOrWaitIfPaused();
 
-        var newFolder = new FileItem
-        {
-            Name = "New Folder",
-            IsDirectory = true,
-            ShowDate = _showDateCol,
-            ShowType = _showTypeCol,
-            ShowSize = _showSizeCol,
-            IsNewFolder = true
-        };
+        if (isDirectory)
+        {
+            Directory.CreateDirectory(localPath);
+            var items = _sftpService.List(remotePath);
+            foreach (var item in items)
+            {
+                ThrowIfCancelledOrWaitIfPaused();
+                if (item.Name == "." || item.Name == "..") continue;
+                DownloadRecursive(item.FullName, Path.Combine(localPath, item.Name), item.IsDirectory);
+            }
+        }
+        else
+        {
+            _sftpService.Download(remotePath, localPath);
+        }
+    }
 
-        // Insert just below ".." if it exists
-        int insertIndex = (targetCollection.Count > 0 && targetCollection[0].Name == "..") ? 1 : 0;
-        targetCollection.Insert(insertIndex, newFolder);
+    private async void NewFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        if (_isLocalFocused && string.IsNullOrEmpty(_currentLocalPath)) return;
+        if (!_isLocalFocused && !_sftpService.IsConnected) return;
 
-        targetListView.SelectedItem = newFolder;
-        targetListView.ScrollIntoView(newFolder);
+        var targetCollection = _isLocalFocused ? _localFiles : _remoteFiles;
+        var targetListView = _isLocalFocused ? LocalFileList : RemoteFileList;
 
-        // Wait a tiny bit for the UI container to generate, then trigger your existing rename mode
-        await Task.Delay(50);
-        TriggerRename(targetListView, newFolder);
-    }
+        var newFolder = new FileItem
+        {
+            Name = "New Folder",
+            IsDirectory = true,
+            ShowDate = _showDateCol,
+            ShowType = _showTypeCol,
+            ShowSize = _showSizeCol,
+            IsNewFolder = true
+        };
+
+        // Insert just below ".." if it exists
+        int insertIndex = (targetCollection.Count > 0 && targetCollection[0].Name == "..") ? 1 : 0;
+        targetCollection.Insert(insertIndex, newFolder);
+
+        targetListView.SelectedItem = newFolder;
+        targetListView.ScrollIntoView(newFolder);
+
+        // Wait a tiny bit for the UI container to generate, then trigger your existing rename mode
+        await Task.Delay(50);
+        if (_isClosed) return;
+        TriggerRename(targetListView, newFolder);
+    }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
     {
@@ -978,35 +1166,41 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     // --- Keyboard Accelerators ---
+    private bool IsTextBoxFocused()
+         => this.Content?.XamlRoot != null &&
+            FocusManager.GetFocusedElement(this.Content.XamlRoot) is TextBox;
 
     private void CtrlC_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
-        CopySelected(activeList, _isLocalFocused, isCut: false);
-        args.Handled = true;
-    }
+    {
+        if (IsTextBoxFocused()) return;
+        var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
+        CopySelected(activeList, _isLocalFocused, isCut: false);
+        args.Handled = true;
+    }
 
-    private void CtrlX_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
-        CopySelected(activeList, _isLocalFocused, isCut: true);
-        args.Handled = true;
-    }
+    private void CtrlX_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (IsTextBoxFocused()) return;
+        var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
+        CopySelected(activeList, _isLocalFocused, isCut: true);
+        args.Handled = true;
+    }
 
-    private void CtrlV_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        PasteClipboard(_isLocalFocused);
-        args.Handled = true;
-    }
+    private void CtrlV_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (IsTextBoxFocused()) return;
+        PasteClipboard(_isLocalFocused);
+        args.Handled = true;
+    }
 
-    private void DeleteKey_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        Delete_Click(this, new RoutedEventArgs());
-        args.Handled = true;
-    }
+    private void DeleteKey_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (IsTextBoxFocused()) return;
+        Delete_Click(this, new RoutedEventArgs());
+        args.Handled = true;
+    }
 
     // --- Clipboard Operations ---
-
     private void CopySelected(ListView? listView, bool isLocal, bool isCut)
     {
         if (listView == null) return;
@@ -1020,95 +1214,96 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     private async void PasteClipboard(bool pasteToLocal)
-    {
-        if (_clipboardFiles.Count == 0 || this.Content?.XamlRoot == null) return;
+    {
+        if (_isClosed || _clipboardFiles.Count == 0 || this.Content?.XamlRoot == null) return;
 
-        if ((_clipboardSource == "Local" && !pasteToLocal) || (_clipboardSource == "Remote" && pasteToLocal))
-        {
-            var dialog = new ContentDialog
-            {
-                Title = "Cross-Pane Paste Disabled",
-                Content = "Please use the Upload and Download buttons in the toolbar to transfer files between your computer and the server.",
-                CloseButtonText = "OK",
-                XamlRoot = this.Content.XamlRoot
-            };
-            await dialog.ShowAsync();
-            return;
-        }
+        if ((_clipboardSource == "Local" && !pasteToLocal) || (_clipboardSource == "Remote" && pasteToLocal))
+        {
+            await ShowAlertAsync(
+                "Cross-Pane Paste Disabled",
+                "Please use the Upload and Download buttons in the toolbar to transfer files between your computer and the server.");
+            return;
+        }
 
-        if (pasteToLocal)
-        {
-            await PerformTransferAsync(_isCut ? $"Moving {_clipboardFiles.Count} item(s)..." : $"Copying {_clipboardFiles.Count} item(s)...", async () =>
-            {
-                foreach (var item in _clipboardFiles)
-                {
-                    string target = Path.Combine(_currentLocalPath, item.Name);
-                    if (item.FullPath == target) continue;
+        if (pasteToLocal)
+        {
+            if (string.IsNullOrEmpty(_currentLocalPath)) return;
 
-                    if (File.Exists(target) || Directory.Exists(target))
-                    {
-                        if (!await ConfirmOverwriteAsync(item.Name)) continue;
-                        if (Directory.Exists(target)) Directory.Delete(target, true);
-                        else File.Delete(target);
-                    }
+            await PerformTransferAsync(_isCut ? $"Moving {_clipboardFiles.Count} item(s)..." : $"Copying {_clipboardFiles.Count} item(s)...", async () =>
+            {
+                foreach (var item in _clipboardFiles)
+                {
+                    string target = Path.Combine(_currentLocalPath, item.Name);
+                    if (item.FullPath == target) continue;
+                    if (item.IsDirectory && IsSameOrSubPath(target, item.FullPath, '\\')) continue;
 
-                    if (_isCut)
-                    {
-                        if (item.IsDirectory) Directory.Move(item.FullPath, target);
-                        else File.Move(item.FullPath, target);
-                    }
-                    else
-                    {
-                        if (item.IsDirectory) CopyDirectoryLocal(item.FullPath, target);
-                        else File.Copy(item.FullPath, target, true);
-                    }
-                }
-            });
-            LoadLocalDirectory(_currentLocalPath);
-        }
-        else
-        {
-            string targetDir = _currentRemotePath == "/" ? "" : _currentRemotePath;
-            await PerformTransferAsync(_isCut ? $"Moving {_clipboardFiles.Count} item(s)..." : $"Copying {_clipboardFiles.Count} item(s)...", async () =>
-            {
-                string listPath = string.IsNullOrEmpty(targetDir) ? "/" : targetDir;
-                var existingRemote = _sftpService.List(listPath).ToList();
+                    if (File.Exists(target) || Directory.Exists(target))
+                    {
+                        if (!await ConfirmOverwriteAsync(item.Name)) continue;
+                        if (Directory.Exists(target)) Directory.Delete(target, true);
+                        else File.Delete(target);
+                    }
 
-                foreach (var item in _clipboardFiles)
-                {
-                    string target = $"{targetDir}/{item.Name}";
-                    if (item.FullPath == target) continue;
+                    if (_isCut)
+                    {
+                        if (item.IsDirectory) Directory.Move(item.FullPath, target);
+                        else File.Move(item.FullPath, target);
+                    }
+                    else
+                    {
+                        if (item.IsDirectory) CopyDirectoryLocal(item.FullPath, target);
+                        else File.Copy(item.FullPath, target, true);
+                    }
+                }
+            });
+            if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
+        }
+        else
+        {
+            if (!_sftpService.IsConnected) return;
 
-                    var conflict = existingRemote.FirstOrDefault(x => x.Name == item.Name);
-                    if (conflict != null)
-                    {
-                        if (!await ConfirmOverwriteAsync(item.Name)) continue;
-                        _sftpService.Delete(target, conflict.IsDirectory);
-                    }
+            string targetDir = _currentRemotePath == "/" ? "" : _currentRemotePath;
+            await PerformTransferAsync(_isCut ? $"Moving {_clipboardFiles.Count} item(s)..." : $"Copying {_clipboardFiles.Count} item(s)...", async () =>
+            {
+                string listPath = string.IsNullOrEmpty(targetDir) ? "/" : targetDir;
+                var existingRemote = _sftpService.List(listPath).ToList();
 
-                    if (_isCut)
-                    {
-                        _sftpService.Rename(item.FullPath, target);
-                    }
-                    else
-                    {
-                        if (item.IsDirectory) CopyDirectoryRemote(item.FullPath, target);
-                        else CopyFileRemote(item.FullPath, target);
-                    }
-                }
-            });
-            LoadRemoteDirectory(_currentRemotePath);
-        }
+                foreach (var item in _clipboardFiles)
+                {
+                    string target = $"{targetDir}/{item.Name}";
+                    if (item.FullPath == target) continue;
+                    if (item.IsDirectory && IsSameOrSubPath(target, item.FullPath, '/')) continue;
 
-        if (_isCut)
-        {
-            _clipboardFiles.Clear();
-            _isCut = false;
-        }
-        UpdateToolbarButtonsState();
+                    var conflict = existingRemote.FirstOrDefault(x => x.Name == item.Name);
+                    if (conflict != null)
+                    {
+                        if (!await ConfirmOverwriteAsync(item.Name)) continue;
+                        _sftpService.Delete(target, conflict.IsDirectory);
+                    }
+
+                    if (_isCut)
+                    {
+                        _sftpService.Rename(item.FullPath, target);
+                    }
+                    else
+                    {
+                        if (item.IsDirectory) CopyDirectoryRemote(item.FullPath, target);
+                        else CopyFileRemote(item.FullPath, target);
+                    }
+                }
+            });
+            if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
+        }
+
+        if (_isCut)
+        {
+            _clipboardFiles.Clear();
+            _isCut = false;
+        }
+        if (!_isClosed) UpdateToolbarButtonsState();
     }
 
-    private void CopyDirectoryLocal(string sourceDir, string destDir)
+    private void CopyDirectoryLocal(string sourceDir, string destDir)
     {
         Directory.CreateDirectory(destDir);
         foreach (var file in Directory.GetFiles(sourceDir))
@@ -1150,40 +1345,42 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
     // --- Core Utilities ---
     private async Task<bool> ConfirmOverwriteAsync(string itemName)
-    {
-        var tcs = new TaskCompletionSource<bool>();
+    {
+        if (_isClosed) return false;
 
-        DispatcherQueue.TryEnqueue(async () =>
-        {
-            if (this.Content?.XamlRoot == null)
-            {
-                tcs.SetResult(false);
-                return;
-            }
+        var tcs = new TaskCompletionSource<bool>();
 
-            var dialog = new ContentDialog
-            {
-                Title = "Confirm Replace",
-                Content = $"An item named '{itemName}' already exists at the destination.\n\nDo you want to replace it? This will permanently delete the existing item.",
-                PrimaryButtonText = "Replace",
-                CloseButtonText = "Skip",
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = this.Content.XamlRoot
-            };
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (_isClosed || this.Content?.XamlRoot == null)
+            {
+                tcs.SetResult(false);
+                return;
+            }
 
-            try
-            {
-                var result = await dialog.ShowAsync();
-                tcs.SetResult(result == ContentDialogResult.Primary);
-            }
-            catch
-            {
-                tcs.SetResult(false);
-            }
-        });
+            var dialog = new ContentDialog
+            {
+                Title = "Confirm Replace",
+                Content = $"An item named '{itemName}' already exists at the destination.\n\nDo you want to replace it? This will permanently delete the existing item.",
+                PrimaryButtonText = "Replace",
+                CloseButtonText = "Skip",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.Content.XamlRoot
+            };
 
-        return await tcs.Task;
-    }
+            try
+            {
+                var result = await dialog.ShowAsync();
+                tcs.SetResult(result == ContentDialogResult.Primary);
+            }
+            catch
+            {
+                tcs.SetResult(false);
+            }
+        });
+
+        return await tcs.Task;
+    }
 
     // --- Cancellation & Progress Handlers ---
 
@@ -1220,7 +1417,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             var workTask = Task.Run(() => work(token), token);
             var delayTask = Task.Delay(500, token);
 
-            if (await Task.WhenAny(workTask, delayTask) == delayTask)
+            if (await Task.WhenAny(workTask, delayTask) == delayTask && !_isClosed)
             {
                 ProgressOverlay.Visibility = Visibility.Visible;
             }
@@ -1235,7 +1432,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
             catch (Exception ex)
             {
-                if (this.Content?.XamlRoot != null)
+                if (!_isClosed && this.Content?.XamlRoot != null)
                 {
                     var dialog = new ContentDialog
                     {
@@ -1249,9 +1446,12 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
             finally
             {
-                ProgressOverlay.Visibility = Visibility.Collapsed;
-                CancelProgressButton.Visibility = Visibility.Collapsed;
-                PauseProgressButton.Visibility = Visibility.Collapsed;
+                if (!_isClosed)
+                {
+                    ProgressOverlay.Visibility = Visibility.Collapsed;
+                    CancelProgressButton.Visibility = Visibility.Collapsed;
+                    PauseProgressButton.Visibility = Visibility.Collapsed;
+                }
                 _cancellationTokenSource = null;
             }
         }
@@ -1260,8 +1460,12 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     // --- Add this helper method to update the percentage ---
     public void UpdateProgress(double percentage, string details = "")
     {
+        if (_isClosed) return;
+
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isClosed) return;
+
             TransferProgressBar.IsIndeterminate = false;
             TransferProgressBar.Value = percentage;
 
@@ -1309,6 +1513,8 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
     private async Task PerformTransferAsync(string message, Func<Task> work)
     {
+        if (_isClosed) return;
+
         ProgressText.Text = message;
 
         // Reset UI State for the progress bar
@@ -1330,7 +1536,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             var workTask = Task.Run(work);
             var delayTask = Task.Delay(500);
 
-            if (await Task.WhenAny(workTask, delayTask) == delayTask)
+            if (await Task.WhenAny(workTask, delayTask) == delayTask && !_isClosed)
             {
                 ProgressOverlay.Visibility = Visibility.Visible;
             }
@@ -1339,9 +1545,13 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             {
                 await workTask;
             }
+            catch (OperationCanceledException)
+            {
+                // Silently swallow user cancellation and window-close cancellation
+            }
             catch (Exception ex)
             {
-                if (this.Content?.XamlRoot != null)
+                if (!_isClosed && this.Content?.XamlRoot != null)
                 {
                     var dialog = new ContentDialog
                     {
@@ -1355,75 +1565,33 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
             finally
             {
-                ProgressOverlay.Visibility = Visibility.Collapsed;
-                CancelProgressButton.Visibility = Visibility.Collapsed;
-                PauseProgressButton.Visibility = Visibility.Collapsed;
+                if (!_isClosed)
+                {
+                    ProgressOverlay.Visibility = Visibility.Collapsed;
+                    CancelProgressButton.Visibility = Visibility.Collapsed;
+                    PauseProgressButton.Visibility = Visibility.Collapsed;
+                }
                 _cancellationTokenSource = null;
             }
         }
     }
 
-    private async Task PerformTransferAsync(string message, Action work)
+    private Task PerformTransferAsync(string message, Action work)
     {
-        ProgressText.Text = message;
-
-        // Reset UI State for the progress bar
-        TransferProgressBar.IsIndeterminate = true;
-        TransferProgressBar.Value = 0;
-        _isPaused = false;
-
-        // Make buttons visible
-        CloseProgressButton.Visibility = Visibility.Visible;
-        CloseProgressButton.IsEnabled = false;
-        PauseProgressButton.Content = "Pause";
-        PauseProgressButton.Visibility = Visibility.Visible;
-        CancelProgressButton.Visibility = Visibility.Visible;
-        CancelProgressButton.IsEnabled = true;
-        CancelProgressButton.Content = "Cancel";
-
-        using (_cancellationTokenSource = new System.Threading.CancellationTokenSource())
+        return PerformTransferAsync(message, () =>
         {
-            var workTask = Task.Run(work);
-            var delayTask = Task.Delay(500);
-
-            if (await Task.WhenAny(workTask, delayTask) == delayTask)
-            {
-                ProgressOverlay.Visibility = Visibility.Visible;
-            }
-
-            try
-            {
-                await workTask;
-            }
-            catch (Exception ex)
-            {
-                if (this.Content?.XamlRoot != null)
-                {
-                    var dialog = new ContentDialog
-                    {
-                        Title = "Transfer Error",
-                        Content = ex.Message,
-                        CloseButtonText = "OK",
-                        XamlRoot = this.Content.XamlRoot
-                    };
-                    await dialog.ShowAsync();
-                }
-            }
-            finally
-            {
-                ProgressOverlay.Visibility = Visibility.Collapsed;
-                CancelProgressButton.Visibility = Visibility.Collapsed;
-                PauseProgressButton.Visibility = Visibility.Collapsed;
-                _cancellationTokenSource = null;
-            }
-        }
+            work();
+            return Task.CompletedTask;
+        });
     }
 
     private void SftpWindow_Closed(object sender, WindowEventArgs args)
-    {
-        _sftpService.Dispose();
-        _activeJumpTunnel?.Dispose();
-    }
+    {
+        _isClosed = true;
+        try { _cancellationTokenSource?.Cancel(); } catch { }
+        _sftpService.Dispose();
+        _activeJumpTunnel?.Dispose();
+    }
 
     // --- Context Menu Handlers ---
 
@@ -1528,12 +1696,12 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     private void F2_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        ContextRename_Click(sender, new RoutedEventArgs());
-        args.Handled = true;
-    }
+    {
+        if (IsTextBoxFocused()) return;
+        ContextRename_Click(sender, new RoutedEventArgs());
+        args.Handled = true;
+    }
 
-    
     private async void TriggerRename(ListView activeList, FileItem selected)
     {
         selected.IsEditing = true;
@@ -1689,7 +1857,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
     private async Task CommitNewFolder(TextBox tb, FileItem item)
     {
-        if (!item.IsEditing) return;
+        if (_isClosed || !item.IsEditing) return;
 
         // LOCK: Instantly disable editing mode to prevent LostFocus from triggering a duplicate save
         item.IsEditing = false;
@@ -1700,6 +1868,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         if (rawName != newName)
         {
             await ShowInvalidCharacterWarningAsync(rawName);
+            if (_isClosed) return;
         }
 
         if (string.IsNullOrWhiteSpace(newName))
@@ -1717,27 +1886,37 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         {
             if (_isLocalFocused)
             {
+                if (string.IsNullOrEmpty(_currentLocalPath))
+                {
+                    CancelNewFolder(item);
+                    return;
+                }
+
                 string targetDir = Path.Combine(_currentLocalPath, newName);
                 if (Directory.Exists(targetDir) || File.Exists(targetDir))
                 {
                     CancelNewFolder(item);
-                    var errDlg = new ContentDialog { Title = "Error", Content = $"An item named '{newName}' already exists.", CloseButtonText = "OK", XamlRoot = this.Content?.XamlRoot };
-                    await errDlg.ShowAsync();
+                    await ShowAlertAsync("Error", $"An item named '{newName}' already exists.");
                     return;
                 }
 
                 Directory.CreateDirectory(targetDir);
-                LoadLocalDirectory(_currentLocalPath);
+                if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
             }
             else
             {
+                if (!_sftpService.IsConnected)
+                {
+                    CancelNewFolder(item);
+                    return;
+                }
+
                 // 1. Check if the folder already exists in our current remote file list
                 var conflict = _remoteFiles.FirstOrDefault(x => string.Equals(x.Name, newName, StringComparison.OrdinalIgnoreCase) && x != item);
                 if (conflict != null)
                 {
                     CancelNewFolder(item);
-                    var errDlg = new ContentDialog { Title = "Error", Content = $"An item named '{newName}' already exists on the server.", CloseButtonText = "OK", XamlRoot = this.Content?.XamlRoot };
-                    await errDlg.ShowAsync();
+                    await ShowAlertAsync("Error", $"An item named '{newName}' already exists on the server.");
                     return;
                 }
 
@@ -1747,17 +1926,14 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 {
                     _sftpService.CreateDirectory(targetDir);
                 });
-                LoadRemoteDirectory(_currentRemotePath);
+                if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
             }
         }
         catch (Exception ex)
         {
+            if (_isClosed) return;
             CancelNewFolder(item);
-            if (this.Content?.XamlRoot != null)
-            {
-                var errDlg = new ContentDialog { Title = "Error", Content = ex.Message, CloseButtonText = "OK", XamlRoot = this.Content.XamlRoot };
-                await errDlg.ShowAsync();
-            }
+            await ShowAlertAsync("Error", ex.Message);
         }
     }
 
@@ -1880,41 +2056,37 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         }
     }
 
-    private async void LocalFileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        _awaitingDoubleTap = false;
-        if (LocalFileList.SelectedItem is FileItem selected)
-        {
-            if (selected.IsDirectory) LoadLocalDirectory(selected.FullPath);
-            else await OpenFileAsync(selected, isLocal: true);
-        }
-    }
-
-    private async void RemoteFileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        _awaitingDoubleTap = false;
-        if (RemoteFileList.SelectedItem is FileItem selected)
-        {
-            if (selected != null)
-            {
-                if (selected.IsDirectory && selected.FullPath != null)
-                    _ = Task.Run(() => LoadRemoteDirectory(selected.FullPath));
-                else
-                    await OpenFileAsync(selected, isLocal: false);
-            }
+    private async void LocalFileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        _awaitingDoubleTap = false;
+        if (LocalFileList.SelectedItem is FileItem selected && !selected.IsEditing)
+        {
+            if (selected.IsDirectory) LoadLocalDirectory(selected.FullPath);
+            else await OpenFileAsync(selected, isLocal: true);
         }
-    }
+    }
+
+    private async void RemoteFileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        _awaitingDoubleTap = false;
+        if (RemoteFileList.SelectedItem is FileItem selected && !selected.IsEditing)
+        {
+            if (selected.IsDirectory && selected.FullPath != null)
+                _ = Task.Run(() => LoadRemoteDirectory(selected.FullPath));
+            else
+                await OpenFileAsync(selected, isLocal: false);
+        }
+    }
 
     // --- Drag and Drop Handlers ---
-
     private void FileList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
         if (sender is not ListView listView) return;
         _dragSource = listView == LocalFileList ? "Local" : "Remote";
 
-        _draggedFiles = e.Items.Cast<FileItem>().Where(x => x.Name != "..").ToList();
+        _draggedFiles = e.Items.OfType<FileItem>().Where(x => x.Name != "..").ToList();
 
-        if (_draggedFiles.Count == 0)
+        if (_draggedFiles.Count == 0)
         {
             e.Cancel = true;
         }
@@ -1986,118 +2158,134 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         ClearDropHighlight();
     }
 
-    private async Task ExecuteDropTransferAsync(string dragSource, string dropTarget, string finalDest)
-    {
-        if (dragSource == "Local" && dropTarget == "Remote")
-        {
-            if (!_sftpService.IsConnected) return;
-            await PerformTransferAsync($"Uploading {_draggedFiles.Count} item(s)...", async () =>
-            {
-                string listPath = string.IsNullOrEmpty(finalDest) ? "/" : finalDest;
-                var existingRemote = _sftpService.List(listPath).ToList();
+    private async Task ExecuteDropTransferAsync(string dragSource, string dropTarget, string finalDest)
+    {
+        try
+        {
+            if (_isClosed) return;
 
-                foreach (var file in _draggedFiles)
-                {
-                    var conflict = existingRemote.FirstOrDefault(x => x.Name == file.Name);
-                    if (conflict != null)
-                    {
-                        if (!await ConfirmOverwriteAsync(file.Name)) continue;
-                        _sftpService.Delete($"{finalDest}/{file.Name}", conflict.IsDirectory);
-                    }
-                    UploadRecursive(file.FullPath, $"{finalDest}/{file.Name}");
-                }
-            });
-            LoadRemoteDirectory(_currentRemotePath);
-        }
-        else if (dragSource == "Remote" && dropTarget == "Local")
-        {
-            await PerformTransferAsync($"Downloading {_draggedFiles.Count} item(s)...", async () =>
-            {
-                foreach (var file in _draggedFiles)
-                {
-                    string target = Path.Combine(finalDest, file.Name);
-                    if (File.Exists(target) || Directory.Exists(target))
-                    {
-                        if (!await ConfirmOverwriteAsync(file.Name)) continue;
-                        if (Directory.Exists(target)) Directory.Delete(target, true);
-                        else File.Delete(target);
-                    }
-                    DownloadRecursive(file.FullPath, target, file.IsDirectory);
-                }
-            });
-            LoadLocalDirectory(_currentLocalPath);
-        }
-        else if (dragSource == "Local" && dropTarget == "Local")
-        {
-            await PerformTransferAsync($"Moving {_draggedFiles.Count} item(s)...", async () =>
-            {
-                foreach (var file in _draggedFiles)
-                {
-                    string dest = Path.Combine(finalDest, file.Name);
-                    if (file.FullPath == dest) continue;
+            if (dragSource == "Local" && dropTarget == "Remote")
+            {
+                if (!_sftpService.IsConnected) return;
+                await PerformTransferAsync($"Uploading {_draggedFiles.Count} item(s)...", async () =>
+                {
+                    string listPath = string.IsNullOrEmpty(finalDest) ? "/" : finalDest;
+                    var existingRemote = _sftpService.List(listPath).ToList();
 
-                    if (File.Exists(dest) || Directory.Exists(dest))
-                    {
-                        if (!await ConfirmOverwriteAsync(file.Name)) continue;
-                        if (Directory.Exists(dest)) Directory.Delete(dest, true);
-                        else File.Delete(dest);
-                    }
+                    foreach (var file in _draggedFiles)
+                    {
+                        var conflict = existingRemote.FirstOrDefault(x => x.Name == file.Name);
+                        if (conflict != null)
+                        {
+                            if (!await ConfirmOverwriteAsync(file.Name)) continue;
+                            _sftpService.Delete($"{finalDest}/{file.Name}", conflict.IsDirectory);
+                        }
+                        UploadRecursive(file.FullPath, $"{finalDest}/{file.Name}");
+                    }
+                });
+                if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
+            }
+            else if (dragSource == "Remote" && dropTarget == "Local")
+            {
+                if (string.IsNullOrEmpty(finalDest)) return;
+                await PerformTransferAsync($"Downloading {_draggedFiles.Count} item(s)...", async () =>
+                {
+                    foreach (var file in _draggedFiles)
+                    {
+                        string target = Path.Combine(finalDest, file.Name);
+                        if (File.Exists(target) || Directory.Exists(target))
+                        {
+                            if (!await ConfirmOverwriteAsync(file.Name)) continue;
+                            if (Directory.Exists(target)) Directory.Delete(target, true);
+                            else File.Delete(target);
+                        }
+                        DownloadRecursive(file.FullPath, target, file.IsDirectory);
+                    }
+                });
+                if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
+            }
+            else if (dragSource == "Local" && dropTarget == "Local")
+            {
+                if (string.IsNullOrEmpty(finalDest)) return;
+                await PerformTransferAsync($"Moving {_draggedFiles.Count} item(s)...", async () =>
+                {
+                    foreach (var file in _draggedFiles)
+                    {
+                        string dest = Path.Combine(finalDest, file.Name);
+                        if (file.FullPath == dest) continue;
+                        if (file.IsDirectory && IsSameOrSubPath(dest, file.FullPath, '\\')) continue;
 
-                    if (file.IsDirectory) Directory.Move(file.FullPath, dest);
-                    else File.Move(file.FullPath, dest);
-                }
-            });
-            LoadLocalDirectory(_currentLocalPath);
-        }
-        else if (dragSource == "Remote" && dropTarget == "Remote")
-        {
-            await PerformTransferAsync($"Moving {_draggedFiles.Count} item(s)...", async () =>
-            {
-                var existingRemote = _sftpService.List(finalDest).ToList();
-                foreach (var file in _draggedFiles)
-                {
-                    string dest = $"{finalDest}/{file.Name}";
-                    if (file.FullPath == dest) continue;
+                        if (File.Exists(dest) || Directory.Exists(dest))
+                        {
+                            if (!await ConfirmOverwriteAsync(file.Name)) continue;
+                            if (Directory.Exists(dest)) Directory.Delete(dest, true);
+                            else File.Delete(dest);
+                        }
 
-                    var conflict = existingRemote.FirstOrDefault(x => x.Name == file.Name);
-                    if (conflict != null)
-                    {
-                        if (!await ConfirmOverwriteAsync(file.Name)) continue;
-                        _sftpService.Delete(dest, conflict.IsDirectory);
-                    }
-                    _sftpService.Rename(file.FullPath, dest);
-                }
-            });
-            LoadRemoteDirectory(_currentRemotePath);
-        }
+                        if (file.IsDirectory) Directory.Move(file.FullPath, dest);
+                        else File.Move(file.FullPath, dest);
+                    }
+                });
+                if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
+            }
+            else if (dragSource == "Remote" && dropTarget == "Remote")
+            {
+                if (!_sftpService.IsConnected) return;
+                await PerformTransferAsync($"Moving {_draggedFiles.Count} item(s)...", async () =>
+                {
+                    string listPath = string.IsNullOrEmpty(finalDest) ? "/" : finalDest;
+                    var existingRemote = _sftpService.List(listPath).ToList();
 
-        _draggedFiles.Clear();
-    }
+                    foreach (var file in _draggedFiles)
+                    {
+                        string dest = $"{finalDest}/{file.Name}";
+                        if (file.FullPath == dest) continue;
+                        if (file.IsDirectory && IsSameOrSubPath(dest, file.FullPath, '/')) continue;
 
-    private async void FileList_Drop(object sender, DragEventArgs e)
-    {
-        if (sender is not ListView listView) return;
-        string dropTarget = listView == LocalFileList ? "Local" : "Remote";
+                        var conflict = existingRemote.FirstOrDefault(x => x.Name == file.Name);
+                        if (conflict != null)
+                        {
+                            if (!await ConfirmOverwriteAsync(file.Name)) continue;
+                            _sftpService.Delete(dest, conflict.IsDirectory);
+                        }
+                        _sftpService.Rename(file.FullPath, dest);
+                    }
+                });
+                if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
+            }
+        }
+        finally
+        {
+            _draggedFiles.Clear();
+        }
+    }
+    
+    private async void FileList_Drop(object sender, DragEventArgs e)
+    {
+        if (_isClosed || sender is not ListView listView) return;
+        string dropTarget = listView == LocalFileList ? "Local" : "Remote";
 
-        FileItem? targetFolder = GetFolderUnderMouse(listView, e);
-        ClearDropHighlight();
-        if (_draggedFiles.Count == 0) return;
+        FileItem? targetFolder = GetFolderUnderMouse(listView, e);
+        ClearDropHighlight();
+        if (_draggedFiles.Count == 0) return;
 
-        string finalDest;
-        if (dropTarget == "Local")
-        {
-            finalDest = targetFolder != null ? targetFolder.FullPath : _currentLocalPath;
-        }
-        else
-        {
-            string baseTarget = _currentRemotePath == "/" ? "" : _currentRemotePath;
-            finalDest = targetFolder != null ? targetFolder.FullPath : baseTarget;
-        }
+        string finalDest;
+        if (dropTarget == "Local")
+        {
+            finalDest = targetFolder != null ? targetFolder.FullPath : _currentLocalPath;
+            if (string.IsNullOrEmpty(finalDest)) return;
+        }
+        else
+        {
+            if (!_sftpService.IsConnected) return;
+            string baseTarget = _currentRemotePath == "/" ? "" : _currentRemotePath;
+            finalDest = targetFolder != null ? targetFolder.FullPath : baseTarget;
+        }
 
-        await ExecuteDropTransferAsync(_dragSource, dropTarget, finalDest);
-    }
+        await ExecuteDropTransferAsync(_dragSource, dropTarget, finalDest);
+    }
 
-    private void UpdateBreadcrumbs(StackPanel container, string path, bool isLocal)
+    private void UpdateBreadcrumbs(StackPanel container, string path, bool isLocal)
     {
         container.Children.Clear();
         double breadcrumbFontSize = 16.0;
@@ -2363,28 +2551,31 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
         if (selectedFolders.Count == 0) return;
 
-        foreach (var folder in selectedFolders)
-        {
-            folder.Size = -1;
+        foreach (var folder in selectedFolders)
+        {
+            if (_isClosed) break;
+            folder.Size = -1;
 
-            if (_isLocalFocused)
-            {
-                await Task.Run(() =>
-                {
-                    long totalSize = CalculateLocalFolderSize(new DirectoryInfo(folder.FullPath));
-                    DispatcherQueue.TryEnqueue(() => folder.Size = totalSize);
-                });
-            }
-            else
-            {
-                await Task.Run(() =>
-                {
-                    long totalSize = CalculateRemoteFolderSize(folder.FullPath);
-                    DispatcherQueue.TryEnqueue(() => folder.Size = totalSize);
-                });
-            }
-        }
-    }
+            if (_isLocalFocused)
+            {
+                await Task.Run(() =>
+                {
+                    long totalSize = CalculateLocalFolderSize(new DirectoryInfo(folder.FullPath));
+                    if (!_isClosed)
+                        DispatcherQueue.TryEnqueue(() => { if (!_isClosed) folder.Size = totalSize; });
+                });
+            }
+            else
+            {
+                await Task.Run(() =>
+                {
+                    long totalSize = CalculateRemoteFolderSize(folder.FullPath);
+                    if (!_isClosed)
+                        DispatcherQueue.TryEnqueue(() => { if (!_isClosed) folder.Size = totalSize; });
+                });
+            }
+        }
+    }
 
     private long CalculateLocalFolderSize(DirectoryInfo dir)
     {
@@ -2420,125 +2611,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         FileContextMenu.Hide();
         Resume_Click(sender, e);
     }
-
-    private async void Resume_Click(object sender, RoutedEventArgs e)
-    {
-        var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
-
-        var selected = activeList.SelectedItems.OfType<FileItem>()
-                                 .Where(x => !x.IsDirectory && x.Name != "..").ToList();
-
-        if (selected.Count == 0 || !_sftpService.IsConnected) return;
-
-        if (_isLocalFocused)
-        {
-            string targetDir = _currentRemotePath == "/" ? "" : _currentRemotePath;
-            await PerformTransferAsync($"Resuming upload for {selected.Count} file(s)...", () =>
-            {
-                string listPath = string.IsNullOrEmpty(targetDir) ? "/" : targetDir;
-                var existingRemote = _sftpService.List(listPath).ToList();
-
-                long totalBytes = selected.Sum(x => x.Size > 0 ? x.Size : 0);
-                long bytesCompleted = 0;
-                DateTime lastUIUpdate = DateTime.MinValue;
-
-                foreach (var item in selected)
-                {
-                    if (_cancellationTokenSource?.Token.IsCancellationRequested == true) break;
-
-                    var conflict = existingRemote.FirstOrDefault(x => x.Name == item.Name);
-
-                    // Centralized callback for both standard and resumed uploads
-                    Action<ulong> progressCallback = (transferredBytes) =>
-                    {
-                        while (_isPaused)
-                        {
-                            System.Threading.Thread.Sleep(100);
-                            if (_cancellationTokenSource?.Token.IsCancellationRequested == true) throw new OperationCanceledException();
-                        }
-                        if (_cancellationTokenSource?.Token.IsCancellationRequested == true) throw new OperationCanceledException();
-
-                        long remainingToTransfer = item.Size - (conflict?.Length ?? 0);
-                        if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)remainingToTransfer) return;
-                        lastUIUpdate = DateTime.Now;
-
-                        long currentTransferred = (long)transferredBytes;
-                        double percent = totalBytes > 0 ? ((bytesCompleted + currentTransferred) / (double)totalBytes) * 100 : 0;
-                        double mbTransferred = currentTransferred / 1048576.0;
-                        double mbTotal = item.Size / 1048576.0;
-                        UpdateProgress(percent, $"Resuming '{item.Name}' (+{mbTransferred:F1} MB)");
-                    };
-
-                    if (conflict != null && conflict.Length < item.Size)
-                    {
-                        bytesCompleted += conflict.Length; // Offset the progress bar for the bytes we already have
-                        _sftpService.ResumeUpload(item.FullPath, $"{targetDir}/{item.Name}", conflict.Length, progressCallback);
-                        bytesCompleted += (item.Size - conflict.Length);
-                    }
-                    else if (conflict == null)
-                    {
-                        _sftpService.Upload(item.FullPath, $"{targetDir}/{item.Name}", progressCallback);
-                        bytesCompleted += item.Size;
-                    }
-                }
-            });
-            LoadRemoteDirectory(_currentRemotePath);
-        }
-        else
-        {
-            string targetDir = _currentLocalPath;
-            await PerformTransferAsync($"Resuming download for {selected.Count} file(s)...", () =>
-            {
-                long totalBytes = selected.Sum(x => x.Size > 0 ? x.Size : 0);
-                long bytesCompleted = 0;
-                DateTime lastUIUpdate = DateTime.MinValue;
-
-                foreach (var item in selected)
-                {
-                    if (_cancellationTokenSource?.Token.IsCancellationRequested == true) break;
-
-                    string target = Path.Combine(targetDir, item.Name);
-                    long localSize = File.Exists(target) ? new FileInfo(target).Length : 0;
-
-                    // Centralized callback for both standard and resumed downloads
-                    Action<ulong> progressCallback = (transferredBytes) =>
-                    {
-                        while (_isPaused)
-                        {
-                            System.Threading.Thread.Sleep(100);
-                            if (_cancellationTokenSource?.Token.IsCancellationRequested == true) throw new OperationCanceledException();
-                        }
-                        if (_cancellationTokenSource?.Token.IsCancellationRequested == true) throw new OperationCanceledException();
-
-                        long remainingToTransfer = item.Size - localSize;
-                        if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)remainingToTransfer) return;
-                        lastUIUpdate = DateTime.Now;
-
-                        long currentTransferred = (long)transferredBytes;
-                        double percent = totalBytes > 0 ? ((bytesCompleted + currentTransferred) / (double)totalBytes) * 100 : 0;
-                        double mbTransferred = currentTransferred / 1048576.0;
-                        double mbTotal = item.Size / 1048576.0;
-                        UpdateProgress(percent, $"Resuming '{item.Name}' (+{mbTransferred:F1} MB)");
-                    };
-
-                    if (File.Exists(target) && localSize < item.Size)
-                    {
-                        bytesCompleted += localSize; // Offset the progress bar for the bytes we already have
-                        _sftpService.ResumeDownload(item.FullPath, target, localSize, progressCallback);
-                        bytesCompleted += (item.Size - localSize);
-                    }
-                    else if (!File.Exists(target))
-                    {
-                        _sftpService.Download(item.FullPath, target, progressCallback);
-                        bytesCompleted += item.Size;
-                    }
-                }
-            });
-            LoadLocalDirectory(_currentLocalPath);
-        }
-    }
-
-
+    
     // --- Search Logic ---
     private async void Search_Click(object sender, RoutedEventArgs e)
     {
@@ -2609,15 +2682,18 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
             SearchLocalDir(_currentLocalPath);
 
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _searchResults.Clear();
-                foreach (var item in results) _searchResults.Add(item);
-                SearchResultsTitle.Text = $"Local Search Results for '{searchPattern}'";
-                SearchResultsOverlay.Visibility = Visibility.Visible;
-            });
+            if (_isClosed) return Task.CompletedTask;
 
-            return Task.CompletedTask;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed) return;
+                _searchResults.Clear();
+                foreach (var item in results) _searchResults.Add(item);
+                SearchResultsTitle.Text = $"Local Search Results for '{searchPattern}'";
+                SearchResultsOverlay.Visibility = Visibility.Visible;
+            });
+
+            return Task.CompletedTask;
         });
     }
 
@@ -2657,15 +2733,18 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
             SearchRemoteDirectory(_currentRemotePath);
 
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _searchResults.Clear();
-                foreach (var item in results) _searchResults.Add(item);
-                SearchResultsTitle.Text = $"Remote Search Results for '{searchPattern}'";
-                SearchResultsOverlay.Visibility = Visibility.Visible;
-            });
+           if (_isClosed) return Task.CompletedTask;
 
-            return Task.CompletedTask;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed) return;
+                _searchResults.Clear();
+                foreach (var item in results) _searchResults.Add(item);
+                SearchResultsTitle.Text = $"Remote Search Results for '{searchPattern}'";
+                SearchResultsOverlay.Visibility = Visibility.Visible;
+            });
+
+            return Task.CompletedTask;
         });
     }
 
@@ -2721,30 +2800,28 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         }
     }
 
-    private void SearchResultGoToLocation_Click(object sender, RoutedEventArgs e)
-    {
-        if (SearchResultsList.SelectedItem is FileItem item)
-        {
-            SearchResultsOverlay.Visibility = Visibility.Collapsed;
-            SetActivePane(_isSearchLocal);
+    private void SearchResultGoToLocation_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
 
-            string parentPath;
-            if (_isSearchLocal)
-            {
-                // Get the parent folder for Windows paths
-                parentPath = Path.GetDirectoryName(item.FullPath) ?? _currentLocalPath;
-                LoadLocalDirectory(parentPath);
-            }
-            else
-            {
-                // Get the parent folder for Linux/SFTP paths
-                parentPath = item.FullPath.Substring(0, item.FullPath.LastIndexOf('/'));
-                if (string.IsNullOrEmpty(parentPath)) parentPath = "/";
+        if (SearchResultsList.SelectedItem is FileItem item)
+        {
+            SearchResultsOverlay.Visibility = Visibility.Collapsed;
+            SetActivePane(_isSearchLocal);
 
-                _ = Task.Run(() => LoadRemoteDirectory(parentPath));
-            }
-        }
-    }
+            string parentPath;
+            if (_isSearchLocal)
+            {
+                parentPath = Path.GetDirectoryName(item.FullPath) ?? _currentLocalPath;
+                LoadLocalDirectory(parentPath);
+            }
+            else
+            {
+                parentPath = GetRemoteParentPath(item.FullPath);
+                _ = Task.Run(() => LoadRemoteDirectory(parentPath));
+            }
+        }
+    }
 
     private static string SanitizeFileName(string name)
     {
@@ -2783,6 +2860,46 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         {
             _isShowingWarning = false;
         }
+    }
+
+    private async Task ShowAlertAsync(string title, string message)
+    {
+        if (_isClosed || _isDialogOpen || this.Content?.XamlRoot == null) return;
+
+        _isDialogOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                Content = message,
+                CloseButtonText = "OK",
+                XamlRoot = this.Content.XamlRoot
+            };
+            await dialog.ShowAsync();
+        }
+        catch { }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+    }
+
+    private static string GetRemoteParentPath(string path)
+    {
+        if (string.IsNullOrEmpty(path) || path == "/") return "/";
+        int lastSlash = path.LastIndexOf('/');
+        return lastSlash <= 0 ? "/" : path.Substring(0, lastSlash);
+    }
+
+    private static bool IsSameOrSubPath(string candidateDest, string sourceFolder, char separator)
+    {
+        string normSrc = sourceFolder.TrimEnd(separator);
+        string normDest = candidateDest.TrimEnd(separator);
+        if (string.IsNullOrEmpty(normSrc)) return false;
+
+        return string.Equals(normDest, normSrc, StringComparison.OrdinalIgnoreCase)
+            || normDest.StartsWith(normSrc + separator, StringComparison.OrdinalIgnoreCase);
     }
 
     // --- Column Sorting Methods ---
@@ -2921,11 +3038,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         else if (activeCol == "Size") sizeIcon.Glyph = glyph;
     }
     
-    // --- Toolbar State Tracking ---
-    private bool _toolbarLocalActive = true;
-    private bool _toolbarHasClipboard = false;
-    private bool _toolbarCanResume = false;
-
+   
     private void UpdateToolbarButtonsState()
     {
         bool isConnected = _sftpService.IsConnected;

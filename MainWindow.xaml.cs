@@ -99,7 +99,8 @@ public sealed partial class MainWindow : Window
     private Services.LocalWebServer? _helpServer;
     private string _searchBuffer = "";
     private DispatcherTimer? _searchTimer;
-    
+    private bool _isAlertOpen;
+
     public MainWindow()
     {
         this.InitializeComponent();
@@ -480,13 +481,26 @@ public sealed partial class MainWindow : Window
                     {
                         string folderName = oldFolder.Contains('/') ? oldFolder.Substring(oldFolder.LastIndexOf('/') + 1) : oldFolder;
                         string newPath = string.IsNullOrEmpty(newFolderPath) ? folderName : $"{newFolderPath}/{folderName}";
+                        if (newPath == oldFolder) continue;
+
                         newPath = GetUniqueFolderPath(newPath, isCopy: false);
+
+                        for (int i = 0; i < _settings.Folders.Count; i++)
+                        {
+                            if (_settings.Folders[i] == oldFolder) _settings.Folders[i] = newPath;
+                            else if (_settings.Folders[i].StartsWith(oldFolder + "/"))
+                                _settings.Folders[i] = newPath + _settings.Folders[i].Substring(oldFolder.Length);
+                        }
+                        if (!_settings.Folders.Contains(newPath))
+                            _settings.Folders.Add(newPath);
+
+                        SettingsService.Save(_settings);
 
                         foreach (var srv in _servers.Where(x => x.Folder == oldFolder || (x.Folder != null && x.Folder.StartsWith(oldFolder + "/"))))
                         {
-                            srv.Folder = newPath + srv.Folder.Substring(oldFolder.Length);
-                            modified = true;
+                            srv.Folder = newPath + srv.Folder!.Substring(oldFolder.Length);
                         }
+                        modified = true;
                     }
                 }
             }
@@ -572,14 +586,28 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowAlertAsync(string title, string message)
     {
-        var dialog = new ContentDialog
+        if (_isAlertOpen || this.Content?.XamlRoot is null)
+            return;
+
+        if (VisualTreeHelper.GetOpenPopupsForXamlRoot(this.Content.XamlRoot).Any(p => p.Child is ContentDialog))
+            return;
+
+        _isAlertOpen = true;
+        try
         {
-            Title = title,
-            Content = message,
-            CloseButtonText = "OK",
-            XamlRoot = this.Content.XamlRoot
-        };
-        await dialog.ShowAsync();
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                Content = message,
+                CloseButtonText = "OK",
+                XamlRoot = this.Content.XamlRoot
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isAlertOpen = false;
+        }
     }
 
     private void Log(string message)
@@ -870,28 +898,32 @@ public sealed partial class MainWindow : Window
 
             if (_nodeTags.TryGetValue(node, out var tag) && tag is ServerConfig cfg)
             {
-                Log($"Opening SSH Window: {cfg.Name}");
-                string? logPath = cfg.LoggingEnabled ? ConnectionLauncher.ResolveLogPath(cfg) : null;
+                try
+                {
+                    Log($"Opening SSH Window: {cfg.Name}");
+                    string? logPath = cfg.LoggingEnabled ? ConnectionLauncher.ResolveLogPath(cfg) : null;
 
-                var sshWindow = new SshSessionWindow(cfg, logPath, _servers);
-                sshWindow.Activate();
+                    var sshWindow = new SshSessionWindow(cfg, logPath, _servers);
+                    sshWindow.Activate();
 
-                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(sshWindow);
+                    var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(sshWindow);
+                    await Task.Delay(150);
 
-                // 1. Increase delay to 150ms. This guarantees WinUI 3 has finished 
-                // drawing the window frame even if the CPU is momentarily busy.
-                await Task.Delay(150);
+                    if (hwnd == IntPtr.Zero) continue;
 
-                // 2. Use WinUI 3's native AppWindow API to enforce Z-order
-                var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-                var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
-                appWindow.Show();
-                appWindow.MoveInZOrderAtTop();
+                    var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+                    var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
+                    appWindow.Show();
+                    appWindow.MoveInZOrderAtTop();
 
-                // 3. Execute the Win32 API overrides as the absolute failsafe
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                SetForegroundWindow(hwnd);
-                SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    SetForegroundWindow(hwnd);
+                    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                }
+                catch (Exception ex)
+                {
+                    Log($"Failed to open SSH window for '{cfg.Name}': {ex.Message}");
+                }
             }
         }
     }
@@ -926,7 +958,7 @@ public sealed partial class MainWindow : Window
 
     private async void Rdp_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedNodes.Count == 0 || !_nodeTags.TryGetValue(_selectedNodes[0], out var tag) || !(tag is ServerConfig server))
+        if (_selectedNodes.Count == 0 || !_nodeTags.TryGetValue(_selectedNodes[0], out var tag) || tag is not ServerConfig server)
             return;
 
         if (!server.RdpEnabled)
@@ -935,7 +967,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        string? pwd = server.Password.ToPlainString();
+        string? pwd = server.Password?.ToPlainString();
         if (server.AuthMethod == "ask" || string.IsNullOrEmpty(pwd))
         {
             var pwdDlg = new Dialogs.PassphraseDialog($"Password for {server.Name ?? "Server"}", "Enter the user password for this server:")
@@ -951,19 +983,31 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            var jumpServer = JumpServerService.ResolveJumpServer(server, _servers);
-            if (jumpServer != null)
+            var rdpTarget = server.Clone();
+            rdpTarget.Port = server.RdpPort > 0 ? server.RdpPort : 3389;
+
+            var (routedConfig, tunnel, errorMessage) = await JumpServerService.TryPrepareConnectionAsync(rdpTarget, _servers);
+            if (!string.IsNullOrEmpty(errorMessage))
             {
-                Log($"Tunneling RDP through Jump Server: {jumpServer.Name}");
-                using var tunnel = await JumpServerService.EstablishTunnelAsync(jumpServer, server.Host, server.RdpPort > 0 ? server.RdpPort : 3389);
-                var tunneledConfig = server.Clone();
-                tunneledConfig.Host = tunnel.LocalHost;
-                tunneledConfig.RdpPort = (int)tunnel.LocalPort;
-                await RdpService.LaunchAsync(tunneledConfig, pwd);
+                Log($"RDP Jump Tunnel Failed: {errorMessage}");
+                await ShowAlertAsync("RDP Error", $"Failed to establish jump tunnel:\n\n{errorMessage}");
+                return;
             }
-            else
+
+            using (tunnel)
             {
-                await RdpService.LaunchAsync(server, pwd);
+                if (tunnel != null)
+                {
+                    Log($"Tunneling RDP through jump chain to 127.0.0.1:{routedConfig.Port}");
+                    var tunneledConfig = server.Clone();
+                    tunneledConfig.Host = routedConfig.Host;
+                    tunneledConfig.RdpPort = routedConfig.Port;
+                    await RdpService.LaunchAsync(tunneledConfig, pwd);
+                }
+                else
+                {
+                    await RdpService.LaunchAsync(server, pwd);
+                }
             }
         }
         catch (Exception ex)
@@ -1396,41 +1440,57 @@ public sealed partial class MainWindow : Window
     {
         Tree.ContextFlyout?.Hide();
 
-        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary };
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary };
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 
-        picker.FileTypeChoices.Add("Encrypted Vault", new List<string>() { ".scarpavault" });
-        picker.SuggestedFileName = "ScarpaBackup_Secure";
+            picker.FileTypeChoices.Add("Encrypted Vault", new List<string>() { ".scarpavault" });
+            picker.SuggestedFileName = "ScarpaBackup_Secure";
 
-        var file = await picker.PickSaveFileAsync();
-        if (file == null) return;
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
 
-        string? password = await PromptForPasswordAsync("Set Export Password", "Enter a password to encrypt this backup:");
-        if (string.IsNullOrWhiteSpace(password)) return;
+            string? password = await PromptForPasswordAsync("Set Export Password", "Enter a password to encrypt this backup:");
+            if (string.IsNullOrWhiteSpace(password)) return;
 
-        CryptoStore.ExportEncrypted(_servers, file.Path, password);
-        await ShowAlertAsync("Export", "Exported and encrypted successfully.");
-        Log("Exported encrypted backup.");
+            CryptoStore.ExportEncrypted(_servers, file.Path, password);
+            await ShowAlertAsync("Export", "Exported and encrypted successfully.");
+            Log("Exported encrypted backup.");
+        }
+        catch (Exception ex)
+        {
+            Log($"Encrypted export failed: {ex.Message}");
+            await ShowAlertAsync("Export Failed", $"Could not export encrypted backup:\n{ex.Message}");
+        }
     }
 
     private async void ExportCleartext_Click(object sender, RoutedEventArgs e)
     {
         Tree.ContextFlyout?.Hide();
 
-        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary };
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary };
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 
-        picker.FileTypeChoices.Add("Clear-Text JSON", new List<string>() { ".json" });
-        picker.SuggestedFileName = "ScarpaBackup_Cleartext";
+            picker.FileTypeChoices.Add("Clear-Text JSON", new List<string>() { ".json" });
+            picker.SuggestedFileName = "ScarpaBackup_Cleartext";
 
-        var file = await picker.PickSaveFileAsync();
-        if (file == null) return;
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
 
-        CryptoStore.ExportClearText(_servers, file.Path);
-        await ShowAlertAsync("Export", "Exported in clear-text successfully.");
-        Log("Exported clear-text backup.");
+            CryptoStore.ExportClearText(_servers, file.Path);
+            await ShowAlertAsync("Export", "Exported in clear-text successfully.");
+            Log("Exported clear-text backup.");
+        }
+        catch (Exception ex)
+        {
+            Log($"Clear-text export failed: {ex.Message}");
+            await ShowAlertAsync("Export Failed", $"Could not export clear-text backup:\n{ex.Message}");
+        }
     }
 
     private async void ImportScarpa_Click(object sender, RoutedEventArgs e)
@@ -1536,7 +1596,7 @@ public sealed partial class MainWindow : Window
         return result == ContentDialogResult.Primary ? passBox.Password : null;
     }
 
-    private async void ProcessImportedServers(List<ServerConfig>? imported, string sourceName, List<string>? additionalFolders = null, string? warningMessage = null)
+    private async Task ProcessImportedServers(List<ServerConfig>? imported, string sourceName, List<string>? additionalFolders = null, string? warningMessage = null)
     {
         if ((imported == null || imported.Count == 0) && (additionalFolders == null || additionalFolders.Count == 0))
         {
@@ -1639,7 +1699,8 @@ public sealed partial class MainWindow : Window
         {
             Log($"Importing PuTTY sessions from file: {path}");
             var imported = Importers.FromPuttyRegFile(path);
-            ProcessImportedServers(imported, "PuTTY file");
+            await ProcessImportedServers(imported, "PuTTY file");
+
         }
         catch (Exception ex)
         {
@@ -1658,7 +1719,7 @@ public sealed partial class MainWindow : Window
             Log("Importing PuTTY sessions from Windows Registry...");
             // No file picker needed; reads directly from HKCU
             var imported = Importers.FromPuttyRegistry();
-            ProcessImportedServers(imported, "PuTTY registry");
+            await ProcessImportedServers(imported, "PuTTY registry");
         }
         catch (Exception ex)
         {
@@ -1680,7 +1741,7 @@ public sealed partial class MainWindow : Window
             Log($"Importing MobaXterm sessions from: {path}");
             var (servers, folders) = Importers.FromMobaXterm(path);
 
-            ProcessImportedServers(servers, "MobaXterm", folders,
+            await ProcessImportedServers(servers, "MobaXterm", folders,
                 "Note: MobaXterm encrypts saved passwords, so they could not be imported. You will need to re-enter and save your passwords for these sessions.");
         }
         catch (Exception ex)
@@ -1865,7 +1926,6 @@ public sealed partial class MainWindow : Window
         DisclaimerDialog.IsPrimaryButtonEnabled = AcceptTermsCheckBox.IsChecked == true;
     }
 
-
     private void DisclaimerDialog_PrimaryButtonClick(Microsoft.UI.Xaml.Controls.ContentDialog sender, Microsoft.UI.Xaml.Controls.ContentDialogButtonClickEventArgs args)
     {
     }
@@ -1873,6 +1933,7 @@ public sealed partial class MainWindow : Window
     private void DisclaimerDialog_SecondaryButtonClick(Microsoft.UI.Xaml.Controls.ContentDialog sender, Microsoft.UI.Xaml.Controls.ContentDialogButtonClickEventArgs args)
     {
     }
+
     private void Tree_CharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs args)
     {
         if (_selectedNodes.Count > 0 && _selectedNodes[0].Content is TreeItemData data && data.IsEditing)

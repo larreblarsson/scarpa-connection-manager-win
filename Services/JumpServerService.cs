@@ -1,4 +1,6 @@
-﻿using Renci.SshNet;
+﻿using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Renci.SshNet;
 using Renci.SshNet.Common;
 using ScarpaConnectionManager.Models;
 using System;
@@ -13,6 +15,8 @@ namespace ScarpaConnectionManager.Services;
 
 public class JumpTunnel : IDisposable
 {
+    private int _disposed;
+
     public SshClient JumpClient { get; }
     public ForwardedPortLocal ForwardedPort { get; }
     public string LocalHost { get; }
@@ -27,15 +31,28 @@ public class JumpTunnel : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         try
         {
-            if (ForwardedPort != null && ForwardedPort.IsStarted)
-                ForwardedPort.Stop();
+            if (ForwardedPort != null)
+            {
+                if (ForwardedPort.IsStarted)
+                    ForwardedPort.Stop();
+                ForwardedPort.Dispose();
+            }
+        }
+        catch { /* Failsafe cleanup */ }
 
-            if (JumpClient != null && JumpClient.IsConnected)
-                JumpClient.Disconnect();
-
-            JumpClient?.Dispose();
+        try
+        {
+            if (JumpClient != null)
+            {
+                if (JumpClient.IsConnected)
+                    JumpClient.Disconnect();
+                JumpClient.Dispose();
+            }
         }
         catch { /* Failsafe cleanup */ }
     }
@@ -44,6 +61,7 @@ public class JumpTunnel : IDisposable
 public sealed class JumpTunnelChain : IDisposable
 {
     private readonly IReadOnlyList<JumpTunnel> _tunnels;
+    private int _disposed;
 
     public string LocalHost => _tunnels[^1].LocalHost;
     public uint LocalPort => _tunnels[^1].LocalPort;
@@ -58,6 +76,9 @@ public sealed class JumpTunnelChain : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         // Tear down innermost tunnel first, outermost jump client last
         for (int i = _tunnels.Count - 1; i >= 0; i--)
         {
@@ -83,7 +104,7 @@ public static class JumpServerService
                 chain.Add(new ServerConfig
                 {
                     Name = $"JumpHost-{inlineJump.Host}",
-                    Host = inlineJump.Host,
+                    Host = inlineJump.Host.Trim(),
                     Port = inlineJump.Port > 0 ? inlineJump.Port : 22,
                     Username = inlineJump.User,
                     Password = inlineJump.Password
@@ -97,19 +118,25 @@ public static class JumpServerService
             }
         }
 
-        // 2. Fallback: referenced JumpServerId chain in allServers (with cycle protection)
+        // 2. Fallback: referenced JumpServerId chain in allServers (with cycle & self-loop protection)
         var serverList = allServers.ToList();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(target.Id)) visited.Add(target.Id);
+        if (!string.IsNullOrWhiteSpace(target.Name)) visited.Add(target.Name);
+
         var currentId = target.JumpServerId;
 
         while (!string.IsNullOrWhiteSpace(currentId) && visited.Add(currentId))
         {
             var match = serverList.FirstOrDefault(s =>
-                string.Equals(s.Id, currentId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(s.Name, currentId, StringComparison.OrdinalIgnoreCase));
+                (!string.IsNullOrWhiteSpace(s.Id) && string.Equals(s.Id, currentId, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(s.Name) && string.Equals(s.Name, currentId, StringComparison.OrdinalIgnoreCase)));
 
             if (match == null)
                 break;
+
+            if (!string.IsNullOrWhiteSpace(match.Id)) visited.Add(match.Id);
+            if (!string.IsNullOrWhiteSpace(match.Name)) visited.Add(match.Name);
 
             // Outermost jump server goes first in the chain
             chain.Insert(0, match);
@@ -129,9 +156,14 @@ public static class JumpServerService
         ServerConfig cfg,
         IEnumerable<ServerConfig> allServers,
         Func<ServerConfig, string, string?>? promptCallback = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DispatcherQueue? dispatcher = null,
+        XamlRoot? xamlRoot = null)
     {
         Debug.WriteLine($"[JumpServerService] TryPrepareConnectionAsync called for server: '{cfg.Name}' ({cfg.Host})");
+
+        if (string.IsNullOrWhiteSpace(cfg.Host))
+            return (cfg, null, "Target host address is required.");
 
         var jumpChain = ResolveJumpChain(cfg, allServers);
         if (jumpChain.Count == 0)
@@ -143,10 +175,12 @@ public static class JumpServerService
         int targetPort = cfg.Port > 0 ? cfg.Port : 22;
         var (tunnelChain, error) = await TryEstablishTunnelChainAsync(
             jumpChain,
-            cfg.Host,
+            cfg.Host.Trim(),
             targetPort,
             promptCallback,
-            cancellationToken);
+            cancellationToken,
+            dispatcher,
+            xamlRoot);
 
         if (tunnelChain == null || !string.IsNullOrEmpty(error))
         {
@@ -157,9 +191,15 @@ public static class JumpServerService
         targetConfig.Host = tunnelChain.LocalHost;
         targetConfig.Port = (int)tunnelChain.LocalPort;
 
-        // Clear jump data on the clone so TerminalControl does not attempt a second tunnel
+        // Clear jump data on the clone without mutating cfg.JumpHosts if Clone() is shallow
         targetConfig.JumpServerId = null;
-        targetConfig.JumpHosts?.Clear();
+        if (targetConfig.JumpHosts != null)
+        {
+            if (ReferenceEquals(targetConfig.JumpHosts, cfg.JumpHosts))
+                targetConfig.JumpHosts = new();
+            else
+                targetConfig.JumpHosts.Clear();
+        }
 
         Debug.WriteLine($"[JumpServerService] Target redirected through {jumpChain.Count} hop(s) to {targetConfig.Host}:{targetConfig.Port}");
 
@@ -169,9 +209,18 @@ public static class JumpServerService
     public static async Task<(ServerConfig TargetConfig, IDisposable? Tunnel)> PrepareConnectionAsync(
         ServerConfig cfg,
         IEnumerable<ServerConfig> allServers,
-        Func<ServerConfig, string, string?>? promptCallback = null)
+        Func<ServerConfig, string, string?>? promptCallback = null,
+        DispatcherQueue? dispatcher = null,
+        XamlRoot? xamlRoot = null)
     {
-        var (targetConfig, tunnel, error) = await TryPrepareConnectionAsync(cfg, allServers, promptCallback);
+        var (targetConfig, tunnel, error) = await TryPrepareConnectionAsync(
+            cfg,
+            allServers,
+            promptCallback,
+            CancellationToken.None,
+            dispatcher,
+            xamlRoot);
+
         if (!string.IsNullOrEmpty(error))
             throw new InvalidOperationException(error);
 
@@ -183,14 +232,19 @@ public static class JumpServerService
         string finalTargetHost,
         int finalTargetPort,
         Func<ServerConfig, string, string?>? promptCallback = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DispatcherQueue? dispatcher = null,
+        XamlRoot? xamlRoot = null)
     {
         if (jumpChain == null || jumpChain.Count == 0)
             return (null, "Jump chain cannot be empty.");
 
+        if (string.IsNullOrWhiteSpace(finalTargetHost))
+            return (null, "Target host address cannot be empty.");
+
         var established = new List<JumpTunnel>();
 
-        string connectHost = jumpChain[0].Host;
+        string connectHost = jumpChain[0].Host.Trim();
         int connectPort = jumpChain[0].Port > 0 ? jumpChain[0].Port : 22;
 
         for (int i = 0; i < jumpChain.Count; i++)
@@ -202,9 +256,14 @@ public static class JumpServerService
             }
 
             var hop = jumpChain[i];
-            bool isLastHop = i == jumpChain.Count - 1;
+            if (string.IsNullOrWhiteSpace(hop.Host))
+            {
+                DisposeAll(established);
+                return (null, $"Jump host #{i + 1} has an empty host address.");
+            }
 
-            string forwardToHost = isLastHop ? finalTargetHost : jumpChain[i + 1].Host;
+            bool isLastHop = i == jumpChain.Count - 1;
+            string forwardToHost = isLastHop ? finalTargetHost.Trim() : jumpChain[i + 1].Host.Trim();
             int forwardToPort = isLastHop
                 ? finalTargetPort
                 : (jumpChain[i + 1].Port > 0 ? jumpChain[i + 1].Port : 22);
@@ -220,7 +279,9 @@ public static class JumpServerService
                 hopNumber: i + 1,
                 jumpPassword: null,
                 promptCallback: promptCallback,
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken,
+                dispatcher: dispatcher,
+                xamlRoot: xamlRoot);
 
             if (tunnel == null || !string.IsNullOrEmpty(error))
             {
@@ -243,18 +304,23 @@ public static class JumpServerService
         string targetHost,
         int targetPort,
         string? jumpPassword = null,
-        Func<ServerConfig, string, string?>? promptCallback = null)
+        Func<ServerConfig, string, string?>? promptCallback = null,
+        DispatcherQueue? dispatcher = null,
+        XamlRoot? xamlRoot = null)
     {
         int connectPort = jumpServer.Port > 0 ? jumpServer.Port : 22;
         var (tunnel, error) = await EstablishSingleHopAsync(
             jumpServer,
-            jumpServer.Host,
+            jumpServer.Host.Trim(),
             connectPort,
-            targetHost,
+            targetHost.Trim(),
             targetPort,
             hopNumber: 1,
             jumpPassword: jumpPassword,
-            promptCallback: promptCallback);
+            promptCallback: promptCallback,
+            cancellationToken: CancellationToken.None,
+            dispatcher: dispatcher,
+            xamlRoot: xamlRoot);
 
         if (tunnel == null || !string.IsNullOrEmpty(error))
             throw new InvalidOperationException(error ?? $"Jump host {jumpServer.Host} failed.");
@@ -279,7 +345,9 @@ public static class JumpServerService
         int hopNumber,
         string? jumpPassword,
         Func<ServerConfig, string, string?>? promptCallback,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DispatcherQueue? dispatcher = null,
+        XamlRoot? xamlRoot = null)
     {
         return await Task.Run<(JumpTunnel? Tunnel, string? Error)>(() =>
         {
@@ -289,17 +357,34 @@ public static class JumpServerService
             string username = string.IsNullOrWhiteSpace(hop.Username) ? "root" : hop.Username;
             string? plainPassword = jumpPassword ?? hop.Password?.ToPlainString();
 
-            var connectionInfo = BuildHopConnectionInfo(
-                hop,
-                connectHost,
-                connectPort,
-                username,
-                plainPassword,
-                promptCallback);
+            ConnectionInfo connectionInfo;
+            try
+            {
+                connectionInfo = BuildHopConnectionInfo(
+                    hop,
+                    connectHost,
+                    connectPort,
+                    username,
+                    plainPassword,
+                    promptCallback);
+            }
+            catch (Exception ex)
+            {
+                return (null, $"Jump host #{hopNumber} ({username}@{hop.Host}) auth setup failed: {ex.Message}");
+            }
 
             var client = new SshClient(connectionInfo);
+            if (dispatcher != null && xamlRoot != null)
+            {
+                client.HostKeyReceived += (_, e) =>
+                {
+                    KnownHostsValidator.HandleHostKey(e, hop.Host, dispatcher, xamlRoot);
+                };
+            }
+
             using var cancelReg = cancellationToken.Register(() =>
             {
+                try { if (client.IsConnected) client.Disconnect(); } catch { }
                 try { client.Dispose(); } catch { }
             });
 
@@ -322,9 +407,10 @@ public static class JumpServerService
                 return (null, "Connection cancelled.");
             }
 
+            ForwardedPortLocal? localPort = null;
             try
             {
-                var localPort = new ForwardedPortLocal("127.0.0.1", 0, forwardToHost, (uint)forwardToPort);
+                localPort = new ForwardedPortLocal("127.0.0.1", 0, forwardToHost, (uint)forwardToPort);
 
                 localPort.Exception += (_, e) =>
                 {
@@ -340,10 +426,11 @@ public static class JumpServerService
             }
             catch (Exception ex)
             {
+                try { localPort?.Dispose(); } catch { }
                 try { client.Dispose(); } catch { }
                 return (null, $"Jump host #{hopNumber} ({username}@{hop.Host}) port forward failed: {ex.Message}");
             }
-        });
+        }, cancellationToken);
     }
 
     private static ConnectionInfo BuildHopConnectionInfo(
@@ -372,19 +459,26 @@ public static class JumpServerService
             authMethods.Add(new PasswordAuthenticationMethod(username, plainPassword));
         }
 
-        // 3. Keyboard-interactive (PAM) authentication — required when sshd disables PasswordAuthentication
+        // 3. Keyboard-interactive (PAM / 2FA) authentication
         var kbdAuth = new KeyboardInteractiveAuthenticationMethod(username);
         kbdAuth.AuthenticationPrompt += (_, e) =>
         {
             foreach (AuthenticationPrompt prompt in e.Prompts)
             {
-                if (!string.IsNullOrEmpty(plainPassword))
+                bool isPasswordPrompt = string.IsNullOrWhiteSpace(prompt.Request) ||
+                                        prompt.Request.Contains("password", StringComparison.OrdinalIgnoreCase);
+
+                if (isPasswordPrompt && !string.IsNullOrEmpty(plainPassword))
                 {
                     prompt.Response = plainPassword;
                 }
                 else if (promptCallback != null)
                 {
                     prompt.Response = promptCallback(hop, prompt.Request) ?? string.Empty;
+                }
+                else if (!string.IsNullOrEmpty(plainPassword))
+                {
+                    prompt.Response = plainPassword;
                 }
             }
         };

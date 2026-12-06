@@ -2,53 +2,70 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
-using Windows.Storage.Streams;
 
 namespace scarpa_connection_manager_win.Services
 {
-    public class LocalWebServer
+    public sealed class LocalWebServer : IDisposable
     {
         private readonly HttpListener _listener;
         private readonly string _baseFolder;
         private readonly int _port;
+        private int _stopped;
 
         public string BaseUrl => $"http://127.0.0.1:{_port}/";
 
         public LocalWebServer(string baseFolder)
         {
-            _baseFolder = baseFolder;
-            _port = GetAvailablePort();
+            if (string.IsNullOrWhiteSpace(baseFolder))
+                throw new ArgumentException("Base folder is required.", nameof(baseFolder));
+
+            _baseFolder = Path.GetFullPath(baseFolder)
+                              .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                          + Path.DirectorySeparatorChar;
+
             _listener = new HttpListener();
-            _listener.Prefixes.Add(BaseUrl);
+            _port = BindAvailablePort(_listener);
         }
 
         public void Start()
         {
-            _listener.Start();
-            Task.Run(() => HandleRequestsAsync());
+            if (Volatile.Read(ref _stopped) != 0)
+                throw new ObjectDisposedException(nameof(LocalWebServer));
+
+            if (!_listener.IsListening)
+                _listener.Start();
+
+            _ = Task.Run(HandleRequestsAsync);
         }
 
         public void Stop()
         {
-            if (_listener.IsListening)
-            {
-                _listener.Stop();
-                _listener.Close();
-            }
+            if (Interlocked.Exchange(ref _stopped, 1) != 0)
+                return;
+
+            try { _listener.Stop(); } catch { }
+            try { _listener.Close(); } catch { }
         }
+
+        public void Dispose() => Stop();
 
         private async Task HandleRequestsAsync()
         {
-            while (_listener.IsListening)
+            while (Volatile.Read(ref _stopped) == 0)
             {
+                HttpListenerContext context;
                 try
                 {
-                    var context = await _listener.GetContextAsync();
-                    ProcessRequest(context);
+                    if (!_listener.IsListening) break;
+                    context = await _listener.GetContextAsync();
                 }
-                catch (HttpListenerException) { /* Ignored on shutdown */ }
-                catch (ObjectDisposedException) { /* Ignored on close */ }
+                catch (HttpListenerException) { break; }
+                catch (ObjectDisposedException) { break; }
+                catch (InvalidOperationException) { break; }
+
+                _ = Task.Run(() => ProcessRequest(context));
             }
         }
 
@@ -56,66 +73,97 @@ namespace scarpa_connection_manager_win.Services
         {
             try
             {
-                string filename = context?.Request?.Url?.AbsolutePath?.TrimStart('/') ?? string.Empty;
+                string rawPath = context.Request.Url?.AbsolutePath ?? "/";
+                string decodedPath = Uri.UnescapeDataString(rawPath).TrimStart('/');
 
+                if (string.IsNullOrWhiteSpace(decodedPath))
+                    decodedPath = "UserGuide.html";
 
-                if (string.IsNullOrEmpty(filename)) filename = "UserGuide.html";
+                string relativePath = decodedPath.Replace('/', Path.DirectorySeparatorChar);
+                string fullPath = Path.GetFullPath(Path.Combine(_baseFolder, relativePath));
 
-                // Sanitize path to prevent directory traversal attacks
-                filename = filename.Replace("..", "");
-                string filePath = Path.Combine(_baseFolder, filename);
-
-                if (File.Exists(filePath))
+                // Block any path escaping _baseFolder
+                if (!fullPath.StartsWith(_baseFolder, StringComparison.OrdinalIgnoreCase))
                 {
-                    byte[] buffer = File.ReadAllBytes(filePath);
-                    if (context?.Response != null)
-                    {
-                        context.Response.ContentLength64 = buffer != null ? buffer.Length : 0;
-                    }
+                    context.Response.StatusCode = 403;
+                    return;
+                }
 
+                if (File.Exists(fullPath))
+                {
+                    byte[] buffer = File.ReadAllBytes(fullPath);
+                    string ext = Path.GetExtension(fullPath).ToLowerInvariant();
 
-                    string ext = Path.GetExtension(filePath).ToLower();
+                    context.Response.StatusCode = 200;
                     context.Response.ContentType = ext switch
                     {
-                        ".html" => "text/html",
-                        ".css" => "text/css",
-                        ".js" => "application/javascript",
+                        ".html" or ".htm" => "text/html; charset=utf-8",
+                        ".css" => "text/css; charset=utf-8",
+                        ".js" => "application/javascript; charset=utf-8",
+                        ".json" => "application/json; charset=utf-8",
                         ".png" => "image/png",
-                        ".jpg" => "image/jpeg",
+                        ".jpg" or ".jpeg" => "image/jpeg",
+                        ".gif" => "image/gif",
+                        ".webp" => "image/webp",
                         ".svg" => "image/svg+xml",
+                        ".ico" => "image/x-icon",
+                        ".woff" => "font/woff",
+                        ".woff2" => "font/woff2",
                         _ => "application/octet-stream"
                     };
-
+                    context.Response.ContentLength64 = buffer.Length;
                     context.Response.OutputStream.Write(buffer, 0, buffer.Length);
-                    context.Response.StatusCode = 200;
                 }
                 else
                 {
-                    if (context?.Response != null)
-                    {
-                        context.Response.StatusCode = 404;
-                    }
-
+                    context.Response.StatusCode = 404;
                 }
             }
             catch
             {
-                context.Response.StatusCode = 500;
+                try { context.Response.StatusCode = 500; } catch { }
             }
             finally
             {
-                context.Response.OutputStream.Close();
+                try { context.Response.OutputStream.Close(); } catch { }
             }
         }
 
-        // Finds a guaranteed unused local port to prevent binding crashes
-        private int GetAvailablePort()
+        private static int BindAvailablePort(HttpListener listener)
         {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            return port;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                int port = GetAvailablePort();
+                string prefix = $"http://127.0.0.1:{port}/";
+                listener.Prefixes.Clear();
+                listener.Prefixes.Add(prefix);
+
+                try
+                {
+                    listener.Start();
+                    return port;
+                }
+                catch (HttpListenerException) when (attempt < 4)
+                {
+                    // Port was claimed between probe and bind; retry with a fresh ephemeral port
+                }
+            }
+
+            throw new InvalidOperationException("Could not bind LocalWebServer to a free loopback port.");
+        }
+
+        private static int GetAvailablePort()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            try
+            {
+                probe.Start();
+                return ((IPEndPoint)probe.LocalEndpoint).Port;
+            }
+            finally
+            {
+                try { probe.Stop(); } catch { }
+            }
         }
     }
 }

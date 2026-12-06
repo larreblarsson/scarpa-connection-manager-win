@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Win32;
 using ScarpaConnectionManager.Models;
@@ -18,9 +18,17 @@ public static class Importers
     public static List<ServerConfig> FromSecureCrtXml(string filePath)
     {
         var result = new List<ServerConfig>();
-        var doc = System.Xml.Linq.XDocument.Load(filePath);
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            IgnoreComments = true,
+            IgnoreWhitespace = true
+        };
 
-        void Walk(System.Xml.Linq.XElement node, string folderPath)
+        using var reader = XmlReader.Create(filePath, settings);
+        var doc = XDocument.Load(reader);
+
+        void Walk(XElement node, string folderPath)
         {
             foreach (var key in node.Elements("key"))
             {
@@ -31,14 +39,12 @@ public static class Importers
                 {
                     var user = key.Elements("string").FirstOrDefault(e => (string?)e.Attribute("name") == "Username")?.Value ?? "";
 
-                    // NEW: Extract SecureCRT's proprietary encrypted password string
                     var passwordRaw = key.Elements("string").FirstOrDefault(e =>
                         (string?)e.Attribute("name") == "Password V2" ||
                         (string?)e.Attribute("name") == "Password" ||
                         (string?)e.Attribute("name") == "[SSH2] Password V2" ||
                         (string?)e.Attribute("name") == "[SSH2] Password")?.Value ?? "";
 
-                    // Pass it through our brand new native decrypter
                     var password = DecryptSecureCrtPassword(passwordRaw);
 
                     var portRaw = key.Elements("dword").FirstOrDefault(e => (string?)e.Attribute("name") == "[SSH2] Port")?.Value
@@ -57,7 +63,7 @@ public static class Importers
                     result.Add(new ServerConfig
                     {
                         Name = name,
-                        Host = host!,
+                        Host = host.Trim(),
                         User = user,
                         Password = password.ToSecureString(),
                         Port = port,
@@ -67,12 +73,16 @@ public static class Importers
                 }
                 else
                 {
-                    Walk(key, string.IsNullOrEmpty(folderPath) ? name : $"{folderPath}/{name}");
+                    var safeFolderName = name.Replace('/', '_');
+                    Walk(key, string.IsNullOrEmpty(folderPath) ? safeFolderName : $"{folderPath}/{safeFolderName}");
                 }
             }
         }
 
-        var sessions = doc.Root?.Elements("key").FirstOrDefault(e => (string?)e.Attribute("name") == "Sessions");
+        var sessions = string.Equals((string?)doc.Root?.Attribute("name"), "Sessions", StringComparison.Ordinal)
+            ? doc.Root
+            : doc.Root?.Elements("key").FirstOrDefault(e => (string?)e.Attribute("name") == "Sessions");
+
         if (sessions != null) Walk(sessions, "");
 
         return result;
@@ -90,26 +100,34 @@ public static class Importers
             {
                 string hex = raw.Substring(3);
                 byte[] ciphered = Convert.FromHexString(hex);
+                if (ciphered.Length < 16 || ciphered.Length % 16 != 0) return "";
 
-                byte[] key = System.Security.Cryptography.SHA256.HashData(Array.Empty<byte>());
+                byte[] key = SHA256.HashData(Array.Empty<byte>());
                 byte[] iv = new byte[16];
+                byte[]? decrypted = null;
 
-                using var aes = System.Security.Cryptography.Aes.Create();
-                aes.Key = key;
-                aes.IV = iv;
-                aes.Mode = System.Security.Cryptography.CipherMode.CBC;
-                aes.Padding = System.Security.Cryptography.PaddingMode.None;
-
-                using var decryptor = aes.CreateDecryptor();
-                byte[] decrypted = decryptor.TransformFinalBlock(ciphered, 0, ciphered.Length);
-
-                int len = BitConverter.ToInt32(decrypted, 0);
-                if (len > 0 && len <= decrypted.Length - 4)
+                try
                 {
-                    string decoded = System.Text.Encoding.UTF8.GetString(decrypted, 4, len);
+                    using var aes = Aes.Create();
+                    aes.Key = key;
+                    aes.IV = iv;
+                    aes.Mode = CipherMode.CBC;
+                    aes.Padding = PaddingMode.None;
 
-                    // FIX: Strip the invisible null-terminator (\0) that SecureCRT leaves behind!
-                    return decoded.Replace("\0", "");
+                    using var decryptor = aes.CreateDecryptor();
+                    decrypted = decryptor.TransformFinalBlock(ciphered, 0, ciphered.Length);
+
+                    int len = BitConverter.ToInt32(decrypted, 0);
+                    if (len > 0 && len <= decrypted.Length - 4)
+                    {
+                        string decoded = Encoding.UTF8.GetString(decrypted, 4, len);
+                        return decoded.Replace("\0", "");
+                    }
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(key);
+                    if (decrypted != null) CryptographicOperations.ZeroMemory(decrypted);
                 }
             }
             // SecureCRT V1 uses a double-pass Blowfish-CBC
@@ -122,27 +140,37 @@ public static class Importers
                 byte[] key1 = { 0x24, 0xa6, 0x3d, 0xde, 0x5b, 0xd3, 0xb3, 0x82, 0x9c, 0x7e, 0x06, 0xf4, 0x08, 0x16, 0xaa, 0x07 };
                 byte[] key2 = { 0x5f, 0xb0, 0x45, 0xa2, 0x94, 0x17, 0xd9, 0x16, 0xc6, 0xc6, 0xa2, 0xff, 0x06, 0x41, 0x82, 0xb7 };
                 byte[] iv = new byte[8];
+                byte[]? step1 = null;
+                byte[]? trimmed = null;
+                byte[]? step2 = null;
 
-                var engine1 = new Org.BouncyCastle.Crypto.BufferedBlockCipher(new Org.BouncyCastle.Crypto.Modes.CbcBlockCipher(new Org.BouncyCastle.Crypto.Engines.BlowfishEngine()));
-                engine1.Init(false, new Org.BouncyCastle.Crypto.Parameters.ParametersWithIV(new Org.BouncyCastle.Crypto.Parameters.KeyParameter(key1), iv));
-                byte[] step1 = engine1.DoFinal(ciphered);
+                try
+                {
+                    var engine1 = new Org.BouncyCastle.Crypto.BufferedBlockCipher(new Org.BouncyCastle.Crypto.Modes.CbcBlockCipher(new Org.BouncyCastle.Crypto.Engines.BlowfishEngine()));
+                    engine1.Init(false, new Org.BouncyCastle.Crypto.Parameters.ParametersWithIV(new Org.BouncyCastle.Crypto.Parameters.KeyParameter(key1), iv));
+                    step1 = engine1.DoFinal(ciphered);
+                    if (step1.Length <= 8) return "";
 
-                byte[] trimmed = new byte[step1.Length - 8];
-                Array.Copy(step1, 4, trimmed, 0, trimmed.Length);
+                    trimmed = new byte[step1.Length - 8];
+                    Array.Copy(step1, 4, trimmed, 0, trimmed.Length);
 
-                var engine2 = new Org.BouncyCastle.Crypto.BufferedBlockCipher(new Org.BouncyCastle.Crypto.Modes.CbcBlockCipher(new Org.BouncyCastle.Crypto.Engines.BlowfishEngine()));
-                engine2.Init(false, new Org.BouncyCastle.Crypto.Parameters.ParametersWithIV(new Org.BouncyCastle.Crypto.Parameters.KeyParameter(key2), iv));
-                byte[] step2 = engine2.DoFinal(trimmed);
+                    var engine2 = new Org.BouncyCastle.Crypto.BufferedBlockCipher(new Org.BouncyCastle.Crypto.Modes.CbcBlockCipher(new Org.BouncyCastle.Crypto.Engines.BlowfishEngine()));
+                    engine2.Init(false, new Org.BouncyCastle.Crypto.Parameters.ParametersWithIV(new Org.BouncyCastle.Crypto.Parameters.KeyParameter(key2), iv));
+                    step2 = engine2.DoFinal(trimmed);
 
-                string result = System.Text.Encoding.Unicode.GetString(step2);
-
-                // FIX: Clean null terminators here as well
-                int nullIdx = result.IndexOf('\0');
-                return nullIdx >= 0 ? result.Substring(0, nullIdx) : result.Replace("\0", "");
+                    string result = Encoding.Unicode.GetString(step2);
+                    int nullIdx = result.IndexOf('\0');
+                    return nullIdx >= 0 ? result.Substring(0, nullIdx) : result.Replace("\0", "");
+                }
+                finally
+                {
+                    if (step1 != null) CryptographicOperations.ZeroMemory(step1);
+                    if (trimmed != null) CryptographicOperations.ZeroMemory(trimmed);
+                    if (step2 != null) CryptographicOperations.ZeroMemory(step2);
+                }
             }
             else if (!raw.StartsWith("03:"))
             {
-                // Unencrypted passwords (if any)
                 return raw.Replace("\0", "");
             }
         }
@@ -168,14 +196,19 @@ public static class Importers
             var host = s.GetValue("HostName") as string;
             if (string.IsNullOrWhiteSpace(host)) continue;
 
+            int port = Convert.ToInt32(s.GetValue("PortNumber") ?? 22);
+            if (port <= 0) port = 22;
+
+            var keyFile = s.GetValue("PublicKeyFile") as string;
+
             result.Add(new ServerConfig
             {
-                Name = Uri.UnescapeDataString(sessionName.Replace("%20", " ")),
-                Host = host!,
+                Name = Uri.UnescapeDataString(sessionName),
+                Host = host.Trim(),
                 User = s.GetValue("UserName") as string ?? "",
-                Port = Convert.ToInt32(s.GetValue("PortNumber") ?? 22),
-                KeyFile = s.GetValue("PublicKeyFile") as string,
-                AuthMethod = string.IsNullOrWhiteSpace(s.GetValue("PublicKeyFile") as string) ? "password" : "key_file",
+                Port = port,
+                KeyFile = keyFile,
+                AuthMethod = string.IsNullOrWhiteSpace(keyFile) ? "password" : "key_file",
                 Folder = AppPaths.RootFolder
             });
         }
@@ -187,22 +220,33 @@ public static class Importers
     {
         var result = new List<ServerConfig>();
         ServerConfig? current = null;
-        var sectionRx = new Regex(@"^\[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\(.+)\]$");
+        var sectionRx = new Regex(@"^\[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\(.+)\]$", RegexOptions.IgnoreCase);
 
-        foreach (var rawLine in File.ReadAllLines(path, Encoding.Unicode.GetPreamble().Length > 0 ? Encoding.Unicode : Encoding.UTF8))
+        // File.ReadAllLines automatically detects UTF-16 LE/BE BOMs and falls back to UTF-8
+        foreach (var rawLine in File.ReadAllLines(path))
         {
             var line = rawLine.Trim();
-            var m = sectionRx.Match(line);
-            if (m.Success)
+            if (line.Length == 0 || line.StartsWith(';')) continue;
+
+            if (line.StartsWith('[') && line.EndsWith(']'))
             {
-                if (current != null && !string.IsNullOrWhiteSpace(current.Host)) result.Add(current);
-                current = new ServerConfig
+                if (current != null && !string.IsNullOrWhiteSpace(current.Host))
+                    result.Add(current);
+                current = null;
+
+                var m = sectionRx.Match(line);
+                if (m.Success)
                 {
-                    Name = Uri.UnescapeDataString(m.Groups[1].Value.Replace("%20", " ")),
-                    Folder = AppPaths.RootFolder
-                };
+                    current = new ServerConfig
+                    {
+                        Name = Uri.UnescapeDataString(m.Groups[1].Value),
+                        Port = 22,
+                        Folder = AppPaths.RootFolder
+                    };
+                }
                 continue;
             }
+
             if (current == null || !line.Contains('=')) continue;
 
             var idx = line.IndexOf('=');
@@ -211,20 +255,39 @@ public static class Importers
 
             switch (key)
             {
-                case "HostName": current.Host = val.Trim('"'); break;
-                case "UserName": current.User = val.Trim('"'); break;
+                case "HostName":
+                    current.Host = UnescapeRegString(val).Trim();
+                    break;
+                case "UserName":
+                    current.User = UnescapeRegString(val);
+                    break;
                 case "PublicKeyFile":
-                    current.KeyFile = val.Trim('"').Replace("\\\\", "\\");
-                    if (!string.IsNullOrWhiteSpace(current.KeyFile)) current.AuthMethod = "key_file";
+                    current.KeyFile = UnescapeRegString(val);
+                    if (!string.IsNullOrWhiteSpace(current.KeyFile))
+                        current.AuthMethod = "key_file";
                     break;
                 case "PortNumber":
-                    if (val.StartsWith("dword:") && int.TryParse(val[6..], System.Globalization.NumberStyles.HexNumber, null, out var p))
+                    if (val.StartsWith("dword:", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(val[6..], System.Globalization.NumberStyles.HexNumber, null, out var p) &&
+                        p > 0)
+                    {
                         current.Port = p;
+                    }
                     break;
             }
         }
-        if (current != null && !string.IsNullOrWhiteSpace(current.Host)) result.Add(current);
+
+        if (current != null && !string.IsNullOrWhiteSpace(current.Host))
+            result.Add(current);
+
         return result;
+    }
+
+    private static string UnescapeRegString(string raw)
+    {
+        if (raw.Length >= 2 && raw.StartsWith('"') && raw.EndsWith('"'))
+            raw = raw[1..^1];
+        return raw.Replace("\\\"", "\"").Replace("\\\\", "\\");
     }
 
     /// <summary>Parses a MobaXterm .mxtsessions or .mobaconf file.</summary>
@@ -232,16 +295,16 @@ public static class Importers
     {
         var servers = new List<ServerConfig>();
         var folders = new List<string>();
+        var folderSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var currentFolder = "";
         bool inBookmarksSection = false;
 
-        // FIX: Explicitly read using Latin1 encoding to handle ANSI characters (Å, Ä, Ö) correctly
-        foreach (var raw in File.ReadAllLines(path, System.Text.Encoding.Latin1))
+        foreach (var raw in ReadLinesUtf8OrLatin1(path))
         {
             var line = raw.Trim();
             if (line.Length == 0) continue;
 
-            if (line.StartsWith("[") && line.EndsWith("]"))
+            if (line.StartsWith('[') && line.EndsWith(']'))
             {
                 var section = line.Trim('[', ']');
                 if (section.StartsWith("Bookmarks", StringComparison.OrdinalIgnoreCase))
@@ -266,10 +329,18 @@ public static class Importers
 
             if (name.Equals("SubRep", StringComparison.OrdinalIgnoreCase))
             {
-                currentFolder = value.Replace('\\', '/');
-                if (!string.IsNullOrEmpty(currentFolder) && !folders.Contains(currentFolder))
+                currentFolder = value.Replace('\\', '/').Trim('/');
+                if (!string.IsNullOrEmpty(currentFolder))
                 {
-                    folders.Add(currentFolder);
+                    // Ensure intermediate parent folders are also registered
+                    var parts = currentFolder.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    var built = "";
+                    foreach (var part in parts)
+                    {
+                        built = string.IsNullOrEmpty(built) ? part : $"{built}/{part}";
+                        if (folderSet.Add(built))
+                            folders.Add(built);
+                    }
                 }
                 continue;
             }
@@ -287,8 +358,8 @@ public static class Importers
             servers.Add(new ServerConfig
             {
                 Name = name,
-                Host = fields[1],
-                Port = port == 0 ? 22 : port,
+                Host = fields[1].Trim(),
+                Port = port <= 0 ? 22 : port,
                 User = fields.Length > 3 ? fields[3] : "",
                 AuthMethod = "password",
                 Folder = string.IsNullOrEmpty(currentFolder) ? AppPaths.RootFolder : currentFolder
@@ -296,5 +367,22 @@ public static class Importers
         }
 
         return (servers, folders);
+    }
+
+    private static string[] ReadLinesUtf8OrLatin1(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        try
+        {
+            var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            string text = strictUtf8.GetString(bytes);
+            if (text.Length > 0 && text[0] == '\uFEFF')
+                text = text[1..];
+            return text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.Latin1.GetString(bytes).Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+        }
     }
 }

@@ -31,28 +31,23 @@
                 <DataTemplate x:DataType="models:AndroidDevice">
                     <Grid Padding="12,16" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- Device Info -->
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <!-- CHANGED: Bind to DisplayName instead of Id -->
-                            <TextBlock Text="{x:Bind DisplayName}" FontWeight="SemiBold"/>
-                            <TextBlock Text="{x:Bind ConnectionType}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <TextBlock Text="{x:Bind State}" Style="{StaticResource CaptionTextBlockStyle}" 
-                                       Foreground="{x:Bind StatusBrush}" />
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{x:Bind ConnectionType, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Text="{x:Bind State, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" 
+                                       Foreground="{x:Bind StatusBrush, Mode=OneWay}" />
                         </StackPanel>
 
                         <!-- Action Buttons -->
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button Content="Connect" Style="{StaticResource AccentButtonStyle}" Click="ConnectButton_Click" Tag="{x:Bind Id}" IsEnabled="{x:Bind IsOnline}"/>
-                            <!-- CHANGED: Added Click="EditButton_Click" -->
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Content="Connect" Style="{StaticResource AccentButtonStyle}" Click="ConnectButton_Click" Tag="{x:Bind Id}" IsEnabled="{x:Bind IsOnline, Mode=OneWay}"/>
                             <Button Content="Edit" Tag="{x:Bind Id}" Click="EditButton_Click"/>
                         </StackPanel>
-                                               
-                        
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>

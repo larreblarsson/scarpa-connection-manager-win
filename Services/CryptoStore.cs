@@ -19,11 +19,13 @@ namespace ScarpaConnectionManager.Services;
 /// </summary>
 public static class CryptoStore
 {
+    private static readonly object _vaultLock = new();
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("SCARPA");
     private const byte Version = 1;
     private const int SaltSize = 16;
     private const int NonceSize = 12;
     private const int TagSize = 16;
+    private const int LegacyExportIterations = 100_000;
     public const int Pbkdf2Iterations = 260_000;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -36,13 +38,34 @@ public static class CryptoStore
 
     public static string HashPassphrase(string passphrase, byte[] salt)
     {
-        using var kdf = new Rfc2898DeriveBytes(passphrase, salt, Pbkdf2Iterations, HashAlgorithmName.SHA256);
-        return Convert.ToHexString(kdf.GetBytes(32)).ToLowerInvariant();
+        ArgumentNullException.ThrowIfNull(passphrase);
+        byte[] passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
+        byte[]? hash = null;
+        try
+        {
+            hash = DeriveKey(passphraseBytes, salt, Pbkdf2Iterations);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+            if (hash is not null) CryptographicOperations.ZeroMemory(hash);
+        }
     }
 
-    private static byte[] DeriveKey(byte[] passphraseBytes, byte[] salt)
+    private static byte[] DeriveKey(byte[] passphraseBytes, byte[] salt, int iterations = Pbkdf2Iterations)
     {
-        return Rfc2898DeriveBytes.Pbkdf2(passphraseBytes, salt, Pbkdf2Iterations, HashAlgorithmName.SHA256, 32);
+        return Rfc2898DeriveBytes.Pbkdf2(passphraseBytes, salt, iterations, HashAlgorithmName.SHA256, 32);
+    }
+
+    private static void NormalizeServers(IEnumerable<ServerConfig> servers)
+    {
+        foreach (var s in servers)
+        {
+            if (string.IsNullOrWhiteSpace(s.Folder)) s.Folder = AppPaths.RootFolder;
+            s.PortForwards ??= new List<PortForward>();
+            s.AutoSequence ??= new List<SequenceStep>();
+        }
     }
 
     private static T WithSecretUtf8Bytes<T>(SecureString secret, Func<byte[], T> action)
@@ -80,6 +103,7 @@ public static class CryptoStore
 
     public static List<ServerConfig> Load(string passphrase)
     {
+        ArgumentNullException.ThrowIfNull(passphrase);
         byte[] passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
         try
         {
@@ -93,48 +117,50 @@ public static class CryptoStore
 
     private static List<ServerConfig> LoadFromBytes(byte[] passphraseBytes)
     {
-        var path = AppPaths.ServerFile;
-        if (!File.Exists(path)) return new List<ServerConfig>();
-
-        var raw = File.ReadAllBytes(path);
-        if (raw.Length < Magic.Length + 1 + SaltSize + NonceSize + TagSize)
-            throw new InvalidDataException("Server file is corrupted (too short).");
-        for (var i = 0; i < Magic.Length; i++)
-            if (raw[i] != Magic[i]) throw new InvalidDataException("Server file is not a Scarpa vault.");
-
-        var offset = Magic.Length + 1;
-        var salt = raw.AsSpan(offset, SaltSize).ToArray(); offset += SaltSize;
-        var nonce = raw.AsSpan(offset, NonceSize).ToArray(); offset += NonceSize;
-        var tag = raw.AsSpan(offset, TagSize).ToArray(); offset += TagSize;
-        var cipher = raw.AsSpan(offset).ToArray();
-
-        var plain = new byte[cipher.Length];
-        byte[]? key = null;
-        try
+        lock (_vaultLock)
         {
-            key = DeriveKey(passphraseBytes, salt);
-            using var aes = new AesGcm(key, TagSize);
-            aes.Decrypt(nonce, cipher, tag, plain);
+            var path = AppPaths.ServerFile;
+            if (!File.Exists(path)) return new List<ServerConfig>();
 
-            var list = JsonSerializer.Deserialize<List<ServerConfig>>(Encoding.UTF8.GetString(plain))
-                       ?? new List<ServerConfig>();
-            foreach (var s in list)
+            var raw = File.ReadAllBytes(path);
+            if (raw.Length < Magic.Length + 1 + SaltSize + NonceSize + TagSize)
+                throw new InvalidDataException("Server file is corrupted (too short).");
+            for (var i = 0; i < Magic.Length; i++)
+                if (raw[i] != Magic[i]) throw new InvalidDataException("Server file is not a Scarpa vault.");
+
+            byte version = raw[Magic.Length];
+            if (version != Version)
+                throw new InvalidDataException($"Unsupported Scarpa vault version: {version}.");
+
+            var offset = Magic.Length + 1;
+            var salt = raw.AsSpan(offset, SaltSize).ToArray(); offset += SaltSize;
+            var nonce = raw.AsSpan(offset, NonceSize).ToArray(); offset += NonceSize;
+            var tag = raw.AsSpan(offset, TagSize).ToArray(); offset += TagSize;
+            var cipher = raw.AsSpan(offset).ToArray();
+
+            var plain = new byte[cipher.Length];
+            byte[]? key = null;
+            try
             {
-                if (string.IsNullOrWhiteSpace(s.Folder)) s.Folder = AppPaths.RootFolder;
-                s.PortForwards ??= new List<PortForward>();
-                s.AutoSequence ??= new List<SequenceStep>();
+                key = DeriveKey(passphraseBytes, salt);
+                using var aes = new AesGcm(key, TagSize);
+                aes.Decrypt(nonce, cipher, tag, plain);
+
+                var list = JsonSerializer.Deserialize<List<ServerConfig>>(Encoding.UTF8.GetString(plain))
+                           ?? new List<ServerConfig>();
+                NormalizeServers(list);
+                return list;
             }
-            return list;
-        }
-        catch (CryptographicException)
-        {
-            throw new UnauthorizedAccessException("Incorrect master passphrase.");
-        }
-        finally
-        {
-            if (key is not null)
-                CryptographicOperations.ZeroMemory(key);
-            CryptographicOperations.ZeroMemory(plain);
+            catch (CryptographicException)
+            {
+                throw new UnauthorizedAccessException("Incorrect master passphrase.");
+            }
+            finally
+            {
+                if (key is not null)
+                    CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(plain);
+            }
         }
     }
 
@@ -149,6 +175,7 @@ public static class CryptoStore
 
     public static void Save(IEnumerable<ServerConfig> servers, string passphrase)
     {
+        ArgumentNullException.ThrowIfNull(passphrase);
         byte[] passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
         try
         {
@@ -162,33 +189,45 @@ public static class CryptoStore
 
     private static void SaveWithBytes(IEnumerable<ServerConfig> servers, byte[] passphraseBytes)
     {
-        AppPaths.EnsureDirectories();
-        var plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(servers, JsonOpts));
-        var salt = GenerateSalt();
-        var nonce = RandomNumberGenerator.GetBytes(NonceSize);
-        var cipher = new byte[plain.Length];
-        var tag = new byte[TagSize];
-        byte[]? key = null;
-
-        try
+        lock (_vaultLock)
         {
-            key = DeriveKey(passphraseBytes, salt);
-            using (var aes = new AesGcm(key, TagSize))
-                aes.Encrypt(nonce, plain, cipher, tag);
+            AppPaths.EnsureDirectories();
+            var plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(servers, JsonOpts));
+            var salt = GenerateSalt();
+            var nonce = RandomNumberGenerator.GetBytes(NonceSize);
+            var cipher = new byte[plain.Length];
+            var tag = new byte[TagSize];
+            byte[]? key = null;
+            string tmp = Path.Combine(AppPaths.DataDir, $"servers_{Guid.NewGuid():N}.tmp");
 
-            using var ms = new MemoryStream();
-            ms.Write(Magic); ms.WriteByte(Version);
-            ms.Write(salt); ms.Write(nonce); ms.Write(tag); ms.Write(cipher);
+            try
+            {
+                key = DeriveKey(passphraseBytes, salt);
+                using (var aes = new AesGcm(key, TagSize))
+                    aes.Encrypt(nonce, plain, cipher, tag);
 
-            var tmp = AppPaths.ServerFile + ".tmp";
-            File.WriteAllBytes(tmp, ms.ToArray());
-            File.Move(tmp, AppPaths.ServerFile, overwrite: true);
-        }
-        finally
-        {
-            if (key is not null)
-                CryptographicOperations.ZeroMemory(key);
-            CryptographicOperations.ZeroMemory(plain);
+                using var ms = new MemoryStream();
+                ms.Write(Magic);
+                ms.WriteByte(Version);
+                ms.Write(salt);
+                ms.Write(nonce);
+                ms.Write(tag);
+                ms.Write(cipher);
+
+                File.WriteAllBytes(tmp, ms.ToArray());
+                File.Move(tmp, AppPaths.ServerFile, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                throw;
+            }
+            finally
+            {
+                if (key is not null)
+                    CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(plain);
+            }
         }
     }
 
@@ -219,8 +258,10 @@ public static class CryptoStore
 
         try
         {
-            var root = JsonSerializer.Deserialize<ScarpaExportRoot>(json, opts);
-            return root ?? new ScarpaExportRoot();
+            var root = JsonSerializer.Deserialize<ScarpaExportRoot>(json, opts) ?? new ScarpaExportRoot();
+            root.Servers ??= new List<ServerConfig>();
+            NormalizeServers(root.Servers);
+            return root;
         }
         catch (JsonException originalException)
         {
@@ -228,6 +269,7 @@ public static class CryptoStore
             {
                 // Fallback for raw arrays
                 var list = JsonSerializer.Deserialize<List<ServerConfig>>(json, opts) ?? new List<ServerConfig>();
+                NormalizeServers(list);
                 return new ScarpaExportRoot { Servers = list };
             }
             catch
@@ -248,60 +290,91 @@ public static class CryptoStore
     public static List<ServerConfig> ImportClearText(string filePath)
     {
         string json = File.ReadAllText(filePath);
-        return JsonSerializer.Deserialize<List<ServerConfig>>(json) ?? new List<ServerConfig>();
+        var list = JsonSerializer.Deserialize<List<ServerConfig>>(json) ?? new List<ServerConfig>();
+        NormalizeServers(list);
+        return list;
     }
 
     public static void ExportEncrypted(List<ServerConfig> servers, string filePath, string password)
     {
+        ArgumentNullException.ThrowIfNull(password);
         string json = JsonSerializer.Serialize(servers);
 
-        byte[] salt = new byte[16];
-        RandomNumberGenerator.Fill(salt);
+        byte[] salt = RandomNumberGenerator.GetBytes(16);
+        byte[] passphraseBytes = Encoding.UTF8.GetBytes(password);
+        byte[]? key = null;
 
-        using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
-        using var aes = Aes.Create();
-        aes.Key = pbkdf2.GetBytes(32);
-        aes.GenerateIV();
-
-        using var encryptor = aes.CreateEncryptor();
-        using var ms = new MemoryStream();
-
-        // Write Salt and IV to the beginning of the file so we can read them during import
-        ms.Write(salt, 0, salt.Length);
-        ms.Write(aes.IV, 0, aes.IV.Length);
-
-        using (var cs = new CryptoStream(ms, encryptor, CryptoStreamMode.Write))
-        using (var sw = new StreamWriter(cs))
+        try
         {
-            sw.Write(json);
-        }
+            key = DeriveKey(passphraseBytes, salt, LegacyExportIterations);
+            using var aes = Aes.Create();
+            aes.Key = key;
+            aes.GenerateIV();
 
-        File.WriteAllBytes(filePath, ms.ToArray());
+            using var encryptor = aes.CreateEncryptor();
+            using var ms = new MemoryStream();
+
+            // Write Salt and IV to the beginning of the file so we can read them during import
+            ms.Write(salt, 0, salt.Length);
+            ms.Write(aes.IV, 0, aes.IV.Length);
+
+            using (var cs = new CryptoStream(ms, encryptor, CryptoStreamMode.Write))
+            using (var sw = new StreamWriter(cs))
+            {
+                sw.Write(json);
+            }
+
+            File.WriteAllBytes(filePath, ms.ToArray());
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+        }
     }
 
     public static List<ServerConfig> ImportEncrypted(string filePath, string password)
     {
+        ArgumentNullException.ThrowIfNull(password);
         byte[] encryptedBytes = File.ReadAllBytes(filePath);
+        if (encryptedBytes.Length < 32)
+            throw new InvalidDataException("Encrypted backup file is corrupted (too short).");
+
         using var ms = new MemoryStream(encryptedBytes);
 
         // Extract the Salt and IV from the beginning of the file
         byte[] salt = new byte[16];
-        ms.Read(salt, 0, salt.Length);
+        ms.ReadExactly(salt, 0, salt.Length);
 
         byte[] iv = new byte[16];
-        ms.Read(iv, 0, iv.Length);
+        ms.ReadExactly(iv, 0, iv.Length);
 
-        using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100000, HashAlgorithmName.SHA256);
-        using var aes = Aes.Create();
-        aes.Key = pbkdf2.GetBytes(32);
-        aes.IV = iv;
+        byte[] passphraseBytes = Encoding.UTF8.GetBytes(password);
+        byte[]? key = null;
+        try
+        {
+            key = DeriveKey(passphraseBytes, salt, LegacyExportIterations);
+            using var aes = Aes.Create();
+            aes.Key = key;
+            aes.IV = iv;
 
-        using var decryptor = aes.CreateDecryptor();
-        using var cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
-        using var sr = new StreamReader(cs);
+            using var decryptor = aes.CreateDecryptor();
+            using var cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
+            using var sr = new StreamReader(cs);
 
-        string decryptedJson = sr.ReadToEnd();
-
-        return JsonSerializer.Deserialize<List<ServerConfig>>(decryptedJson) ?? new List<ServerConfig>();
+            string decryptedJson = sr.ReadToEnd();
+            var list = JsonSerializer.Deserialize<List<ServerConfig>>(decryptedJson) ?? new List<ServerConfig>();
+            NormalizeServers(list);
+            return list;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException)
+        {
+            throw new UnauthorizedAccessException("Incorrect password or corrupted backup file.", ex);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+        }
     }
 }

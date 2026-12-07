@@ -30,7 +30,8 @@ public sealed partial class TerminalControl : UserControl
     private SshClient? _sshClient;
     private ShellStream? _shellStream;
     private readonly IDisposable? _jumpTunnel;
-
+    private readonly IReadOnlyList<string>? _initialJumpTrace;
+    
     private readonly object _logLock = new();
     private StreamWriter? _logWriter;
     private bool _logTimestamps;
@@ -49,11 +50,12 @@ public sealed partial class TerminalControl : UserControl
     private TaskCompletionSource<bool>? _expectTcs;
     private readonly StringBuilder _loginBuffer = new();
 
-    public TerminalControl(ServerConfig cfg, string? logPath, IDisposable? jumpTunnel = null)
+    public TerminalControl(ServerConfig cfg, string? logPath, IDisposable? jumpTunnel = null, IReadOnlyList<string>? initialJumpTrace = null)
     {
         this.InitializeComponent();
         _config = cfg;
         _jumpTunnel = jumpTunnel;
+        _initialJumpTrace = initialJumpTrace;
 
         if (cfg.LoggingEnabled && !string.IsNullOrWhiteSpace(logPath))
         {
@@ -491,16 +493,35 @@ public sealed partial class TerminalControl : UserControl
             Debug.WriteLine($"Terminal navigation script failed: {ex.Message}");
         }
     }
+        
+    public void WriteJumpDebugLine(string message)
+    {
+        SendToTerminal($"\r\n\x1b[36m[Jump Debug] {message}\x1b[0m");
+    }
 
     private void StartSshSession(ServerConfig cfg)
     {
         var token = _sessionCts.Token;
+
+        if (_initialJumpTrace != null)
+        {
+            foreach (var line in _initialJumpTrace)
+            {
+                WriteJumpDebugLine(line);
+            }
+        }
 
         Task.Run(async () =>
         {
             try
             {
                 if (token.IsCancellationRequested || _isClosed) return;
+
+                var jumpChain = _jumpTunnel as JumpTunnelChain;
+                if (jumpChain != null)
+                {
+                    WriteJumpDebugLine($"[{DateTime.Now:HH:mm:ss.fff}] TerminalControl connecting to {cfg.Host}:{cfg.Port} (User='{cfg.User}', Auth='{cfg.AuthMethod}')");
+                }
 
                 string username = string.IsNullOrWhiteSpace(cfg.User) ? "root" : cfg.User;
                 var authMethods = new List<AuthenticationMethod>();
@@ -537,7 +558,6 @@ public sealed partial class TerminalControl : UserControl
                     }
 
                     var kbdAuth = new KeyboardInteractiveAuthenticationMethod(username);
-
                     kbdAuth.AuthenticationPrompt += (_, e) =>
                     {
                         foreach (var prompt in e.Prompts)
@@ -558,7 +578,6 @@ public sealed partial class TerminalControl : UserControl
                     authMethods.Add(kbdAuth);
                 }
 
-                var jumpChain = _jumpTunnel as JumpTunnelChain;
                 int maxAttempts = jumpChain != null ? 3 : 1;
                 SshClient? connectedClient = null;
 
@@ -690,9 +709,23 @@ public sealed partial class TerminalControl : UserControl
             {
                 if (!token.IsCancellationRequested && !_isClosed)
                 {
+                    if (_jumpTunnel is JumpTunnelChain failedChain)
+                    {
+                        WriteJumpDebugLine($"[{DateTime.Now:HH:mm:ss.fff}] Final connect exception ({ex.GetType().FullName}): {ex.Message}");
+                        if (ex.InnerException != null)
+                            WriteJumpDebugLine($"[{DateTime.Now:HH:mm:ss.fff}] Inner exception ({ex.InnerException.GetType().FullName}): {ex.InnerException.Message}");
+
+                        string diag = failedChain.DiagnoseLastHop();
+                        foreach (var diagLine in diag.Split('\n'))
+                        {
+                            WriteJumpDebugLine(diagLine.TrimEnd('\r'));
+                        }
+                    }
+
                     SendToTerminal($"\r\n\x1b[31mConnection failed: {ex.Message}\x1b[0m\r\n");
                 }
             }
+
         }, token);
     }
 

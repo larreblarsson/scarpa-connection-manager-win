@@ -62,6 +62,16 @@ public sealed partial class SshSessionWindow : Window
         {
             ServerConfig targetConfig = _initialConfig;
 
+            var jumpTraceLines = new List<string>();
+            Action<string> onJumpTrace = line =>
+            {
+                lock (jumpTraceLines)
+                {
+                    jumpTraceLines.Add(line);
+                }
+                _termControl?.WriteJumpDebugLine(line);
+            };
+
             if (_jumpTunnel == null && _allServers != null)
             {
                 var (routedConfig, tunnel, errorMessage) = await JumpServerService.TryPrepareConnectionAsync(
@@ -70,7 +80,8 @@ public sealed partial class SshSessionWindow : Window
                     PromptForJumpSecret,
                     _connectCts.Token,
                     this.DispatcherQueue,
-                    this.Content?.XamlRoot);
+                    this.Content?.XamlRoot,
+                    onJumpTrace);
 
                 if (_isClosed)
                 {
@@ -84,9 +95,15 @@ public sealed partial class SshSessionWindow : Window
                     AppTitleText.Text = failedTitle;
                     this.Title = failedTitle;
 
+                    string traceDump;
+                    lock (jumpTraceLines)
+                    {
+                        traceDump = string.Join("\n", jumpTraceLines);
+                    }
+
                     TerminalGrid.Children.Add(new TextBlock
                     {
-                        Text = $"Jump tunnel failed:\n{errorMessage}",
+                        Text = $"Jump tunnel failed:\n{errorMessage}\n\nTrace:\n{traceDump}",
                         Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.OrangeRed),
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(16)
@@ -105,7 +122,13 @@ public sealed partial class SshSessionWindow : Window
             AppTitleText.Text = connectedTitle;
             this.Title = connectedTitle;
 
-            _termControl = new TerminalControl(targetConfig, _logPath, _jumpTunnel);
+            List<string> initialTraceSnapshot;
+            lock (jumpTraceLines)
+            {
+                initialTraceSnapshot = new List<string>(jumpTraceLines);
+            }
+
+            _termControl = new TerminalControl(targetConfig, _logPath, _jumpTunnel, initialTraceSnapshot);
             TerminalGrid.Children.Add(_termControl);
         }
         catch (OperationCanceledException)

@@ -61,21 +61,21 @@
                                 <TextBlock Text="Basic connection settings and credentials." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                             </StackPanel>
 
-                            <TextBox x:Name="NameBox" Header="Display name" />
+                            <TextBox x:Name="NameBox" Header="Display name" PlaceholderText="e.g. Production Web Server" />
 
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="100" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="HostBox" Header="Host / IP" Grid.Column="0" />
+                                <TextBox x:Name="HostBox" Header="Host / IP" PlaceholderText="e.g. 10.0.1.10 or server.example.com" Grid.Column="0" />
                                 <TextBox x:Name="PortBox" Header="Port" Text="22" Grid.Column="1" />
                             </Grid>
 
-                            <ComboBox x:Name="FolderBox" Header="Folder" IsEditable="True" HorizontalAlignment="Stretch" />
+                            <ComboBox x:Name="FolderBox" Header="Folder" PlaceholderText="Optional folder" IsEditable="True" HorizontalAlignment="Stretch" />
 
-                            <TextBox x:Name="UserBox" Header="Username" />
-
+                            <TextBox x:Name="UserBox" Header="Username" PlaceholderText="e.g. root or ubuntu" />
+                            
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="150" />
@@ -91,6 +91,13 @@
 
                             <CheckBox x:Name="ShowPasswordCheck" Content="Show password" Checked="ShowPasswordCheck_Changed" Unchecked="ShowPasswordCheck_Changed" Margin="166,-8,0,0" MinWidth="0" />
 
+                            <TextBlock x:Name="AskPasswordHintText"
+                                       Text="You will be prompted to enter the password each time you connect."
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       FontSize="12"
+                                       Margin="166,-8,0,0"
+                                       Visibility="Collapsed" />
+
                             <StackPanel x:Name="KeyFilePanel" Visibility="Collapsed" Spacing="4">
                                 <TextBlock Text="Private Key File" />
                                 <Grid ColumnSpacing="8">
@@ -98,7 +105,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="KeyFileBox" Grid.Column="0" />
+                                    <TextBox x:Name="KeyFileBox" PlaceholderText="C:\Users\...\.ssh\id_ed25519" Grid.Column="0" />
                                     <Button Content="Browse" Click="BrowseKeyFile_Click" Grid.Column="1" />
                                 </Grid>
                             </StackPanel>
@@ -214,12 +221,12 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="StartupCmdPathBox" Grid.Column="0" VerticalAlignment="Center" IsEnabled="{Binding IsChecked, ElementName=StartupCmdCheck}" />
-                                    <Button Content="Browse" Click="BrowseStartupCmd_Click" Grid.Column="1" VerticalAlignment="Center" IsEnabled="{Binding IsChecked, ElementName=StartupCmdCheck}" />
+                                    <TextBox x:Name="StartupCmdPathBox" PlaceholderText="C:\Scripts\startup.sh" Grid.Column="0" VerticalAlignment="Center" IsEnabled="{x:Bind (x:Boolean)StartupCmdCheck.IsChecked, Mode=OneWay}" />
+                                    <Button Content="Browse" Click="BrowseStartupCmd_Click" Grid.Column="1" VerticalAlignment="Center" IsEnabled="{x:Bind (x:Boolean)StartupCmdCheck.IsChecked, Mode=OneWay}" />
                                 </Grid>
-                            </StackPanel>
+                            </StackPanel>                        
                         </StackPanel>
-
+                        
                         <!-- 3. LOGIN ACTION PAGE -->
                         <StackPanel x:Name="LoginActionPage" Visibility="Collapsed" Spacing="16">
                             <StackPanel Spacing="2">
@@ -227,7 +234,15 @@
                                 <TextBlock Text="Automate commands after connecting." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                             </StackPanel>
 
-                            <ListView x:Name="LoginActionList" Height="180" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                            <ListView x:Name="LoginActionList"
+                                      Height="180"
+                                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                      BorderThickness="1"
+                                      CornerRadius="4"
+                                      SelectionMode="Single"
+                                      SelectionChanged="LoginActionList_SelectionChanged"
+                                      DoubleTapped="LoginActionList_DoubleTapped"
+                                      Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                                 <ListView.Header>
                                     <Grid Padding="12,8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Background="Transparent">
                                         <Grid.ColumnDefinitions>
@@ -262,10 +277,10 @@
 
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button Content="Add" Click="LoginAction_Add_Click" Width="70" />
-                                <Button Content="Edit" Click="LoginAction_Edit_Click" Width="70" />
-                                <Button Content="Delete" Click="LoginAction_Delete_Click" Width="70" />
-                                <Button Content="&#xE70E;" FontFamily="Segoe Fluent Icons" Click="LoginAction_Up_Click" ToolTipService.ToolTip="Move Up" Width="40"/>
-                                <Button Content="&#xE70D;" FontFamily="Segoe Fluent Icons" Click="LoginAction_Down_Click" ToolTipService.ToolTip="Move Down" Width="40"/>
+                                <Button x:Name="BtnEditLoginAction" Content="Edit" Click="LoginAction_Edit_Click" Width="70" IsEnabled="False" />
+                                <Button x:Name="BtnDeleteLoginAction" Content="Delete" Click="LoginAction_Delete_Click" Width="70" IsEnabled="False" />
+                                <Button x:Name="BtnMoveLoginActionUp" Content="&#xE70E;" FontFamily="Segoe Fluent Icons" Click="LoginAction_Up_Click" ToolTipService.ToolTip="Move Up" Width="40" IsEnabled="False" />
+                                <Button x:Name="BtnMoveLoginActionDown" Content="&#xE70D;" FontFamily="Segoe Fluent Icons" Click="LoginAction_Down_Click" ToolTipService.ToolTip="Move Down" Width="40" IsEnabled="False" />
                             </StackPanel>
                         </StackPanel>
 
@@ -311,9 +326,18 @@
 
                                 <!-- Text color -->
                                 <TextBlock Text="Text color:" Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                <Button Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0" ToolTipService.ToolTip="Pick color">
+                                <Button Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4" ToolTipService.ToolTip="Pick text color">
                                     <Button.Content>
-                                        <Rectangle x:Name="TermFgPreview" Height="32" Fill="Black" Stroke="{ThemeResource DividerStrokeColorDefaultBrush}" StrokeThickness="1" />
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Height="24" CornerRadius="3" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1">
+                                                <Rectangle x:Name="TermFgPreview" Fill="Black" />
+                                            </Border>
+                                            <TextBlock x:Name="TermFgHexLabel" Grid.Column="1" Text="#000000" VerticalAlignment="Center" FontFamily="Cascadia Mono, Consolas" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
                                     </Button.Content>
                                     <Button.Flyout>
                                         <Flyout>
@@ -325,9 +349,18 @@
 
                                 <!-- Background color -->
                                 <TextBlock Text="Background:" Grid.Row="3" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                <Button Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0" ToolTipService.ToolTip="Pick color">
+                                <Button Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4" ToolTipService.ToolTip="Pick background color">
                                     <Button.Content>
-                                        <Rectangle x:Name="TermBgPreview" Height="32" Fill="#FFFFDD" Stroke="{ThemeResource DividerStrokeColorDefaultBrush}" StrokeThickness="1" />
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Height="24" CornerRadius="3" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1">
+                                                <Rectangle x:Name="TermBgPreview" Fill="#FFFFDD" />
+                                            </Border>
+                                            <TextBlock x:Name="TermBgHexLabel" Grid.Column="1" Text="#FFFFDD" VerticalAlignment="Center" FontFamily="Cascadia Mono, Consolas" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Grid>
                                     </Button.Content>
                                     <Button.Flyout>
                                         <Flyout>
@@ -348,9 +381,17 @@
                                               Grid.Column="0"
                                               HorizontalAlignment="Stretch"
                                               IsEditable="True"
+                                              SelectionChanged="TermFont_Changed"
+                                              LostFocus="TermFont_LostFocus"
                                               ToolTipService.ToolTip="Select or type a font" />
 
-                                    <ComboBox x:Name="TermFontSizeBox" Grid.Column="1" HorizontalAlignment="Stretch" IsEditable="True" ToolTipService.ToolTip="Font Size">
+                                    <ComboBox x:Name="TermFontSizeBox"
+                                              Grid.Column="1"
+                                              HorizontalAlignment="Stretch"
+                                              IsEditable="True"
+                                              SelectionChanged="TermFont_Changed"
+                                              LostFocus="TermFont_LostFocus"
+                                              ToolTipService.ToolTip="Font Size">
                                         <x:String>8</x:String>
                                         <x:String>9</x:String>
                                         <x:String>10</x:String>
@@ -374,6 +415,25 @@
                                 <TextBlock Text="Defaults:" Grid.Row="5" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
                                 <Button Content="Reset to Defaults" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Stretch" Click="ResetAppearance_Click" />
                             </Grid>
+
+                            <!-- Live Terminal Preview -->
+                            <StackPanel Spacing="6" Margin="0,4,0,0">
+                                <TextBlock Text="Preview" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <Border x:Name="TermPreviewBorder"
+                                        Background="#FFFFDD"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="14,12">
+                                    <TextBlock x:Name="TermPreviewText"
+                                               Text="user@server:~$ ssh -p 22 gateway.internal&#x0a;Last login: Mon Dec  7 07:45:12 2026 from 10.0.1.24&#x0a;[OK] Connected to host."
+                                               Foreground="#000000"
+                                               FontFamily="Consolas"
+                                               FontSize="16"
+                                               TextWrapping="NoWrap"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
 
                         <!-- 5. RDP PAGE -->
@@ -385,38 +445,44 @@
 
                             <ToggleSwitch x:Name="RdpEnabledSwitch" Header="Enable Remote Desktop (RDP)" />
 
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="RdpPortBox" Header="Port" Text="3389" Grid.Column="0" />
-                                <ComboBox x:Name="RdpResBox" Header="Resolution" HorizontalAlignment="Stretch" Grid.Column="1">
-                                    <ComboBoxItem Content="Full Screen" />
-                                    <ComboBoxItem Content="1920x1080" />
-                                    <ComboBoxItem Content="1280x720" />
-                                </ComboBox>
-                            </Grid>
+                            <ContentControl IsEnabled="{x:Bind RdpEnabledSwitch.IsOn, Mode=OneWay}"
+                                            HorizontalContentAlignment="Stretch"
+                                            IsTabStop="False">
+                                <StackPanel Spacing="16">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="100" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="RdpPortBox" Header="Port" Text="3389" Grid.Column="0" />
+                                        <ComboBox x:Name="RdpResBox" Header="Resolution" HorizontalAlignment="Stretch" Grid.Column="1">
+                                            <ComboBoxItem Content="Full Screen" />
+                                            <ComboBoxItem Content="1920x1080" />
+                                            <ComboBoxItem Content="1280x720" />
+                                        </ComboBox>
+                                    </Grid>
 
-                            <StackPanel Spacing="8">
-                                <CheckBox x:Name="RdpAudioCheck" Content="Play audio on local computer" MinWidth="0" />
-                                <CheckBox x:Name="RdpClipboardCheck" Content="Redirect clipboard" MinWidth="0" />
-                                <CheckBox x:Name="RdpCertCheck" Content="Ignore certificate warnings" MinWidth="0" />
-                            </StackPanel>
+                                    <StackPanel Spacing="8">
+                                        <CheckBox x:Name="RdpAudioCheck" Content="Play audio on local computer" MinWidth="0" />
+                                        <CheckBox x:Name="RdpClipboardCheck" Content="Redirect clipboard" MinWidth="0" />
+                                        <CheckBox x:Name="RdpCertCheck" Content="Ignore certificate warnings" MinWidth="0" />
+                                    </StackPanel>
 
-                            <StackPanel Spacing="8" Margin="0,12,0,0">
-                                <CheckBox x:Name="RdpDriveCheck" Content="Local Drive to Remote" MinWidth="0" />
-                                <Grid ColumnSpacing="8" Margin="24,0,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="RdpDrivePathBox" PlaceholderText="C:\" Grid.Column="0" IsEnabled="{Binding IsChecked, ElementName=RdpDriveCheck}" />
-                                    <Button Content="Browse" Click="BrowseRdpDrive_Click" Grid.Column="1" IsEnabled="{Binding IsChecked, ElementName=RdpDriveCheck}" />
-                                </Grid>
-                            </StackPanel>
-                        </StackPanel>
-
+                                    <StackPanel Spacing="8" Margin="0,4,0,0">
+                                        <CheckBox x:Name="RdpDriveCheck" Content="Local Drive to Remote" MinWidth="0" />
+                                        <Grid ColumnSpacing="8" Margin="24,0,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="RdpDrivePathBox" PlaceholderText="e.g. C:;D: or *" Grid.Column="0" IsEnabled="{x:Bind (x:Boolean)RdpDriveCheck.IsChecked, Mode=OneWay}" />
+                                            <Button Content="Browse" Click="BrowseRdpDrive_Click" Grid.Column="1" IsEnabled="{x:Bind (x:Boolean)RdpDriveCheck.IsChecked, Mode=OneWay}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ContentControl>
+                        </StackPanel>                                              
+                        
                         <!-- 6. NETWORK & ROUTING PAGE -->
                         <StackPanel x:Name="NetworkPage" Visibility="Collapsed" Spacing="16">
                             <TextBlock Text="Network &amp; Routing" Style="{StaticResource SubtitleTextBlockStyle}" />
@@ -428,8 +494,16 @@
                                     <TextBlock Text="Map local ports to remote destinations through this connection." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                                 </StackPanel>
 
-                                <ListView x:Name="PortForwardList" Height="150" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                                    <ListView.Header>
+                                <ListView x:Name="PortForwardList"
+                                          Height="150"
+                                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                          BorderThickness="1"
+                                          CornerRadius="4"
+                                          SelectionMode="Single"
+                                          SelectionChanged="PortForwardList_SelectionChanged"
+                                          DoubleTapped="PortForwardList_DoubleTapped"
+                                          Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                                <ListView.Header>
                                         <Grid Padding="12,8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Background="Transparent">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="1.5*"/>
@@ -469,8 +543,8 @@
 
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Button Content="Add" Click="PortForward_Add_Click" Width="70" />
-                                    <Button Content="Edit" Click="PortForward_Edit_Click" Width="70" />
-                                    <Button Content="Delete" Click="PortForward_Delete_Click" Width="70" />
+                                    <Button x:Name="BtnEditPortForward" Content="Edit" Click="PortForward_Edit_Click" Width="70" IsEnabled="False" />
+                                    <Button x:Name="BtnDeletePortForward" Content="Delete" Click="PortForward_Delete_Click" Width="70" IsEnabled="False" />
                                 </StackPanel>
                             </StackPanel>
 
@@ -483,8 +557,16 @@
                                     <TextBlock Text="Routes your connection through these servers before reaching the destination." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
                                 </StackPanel>
 
-                                <ListView x:Name="JumpHostsList" Height="150" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" SelectionMode="Single" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                                    <ListView.Header>
+                                <ListView x:Name="JumpHostsList"
+                                          Height="150"
+                                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                          BorderThickness="1"
+                                          CornerRadius="4"
+                                          SelectionMode="Single"
+                                          SelectionChanged="JumpHostsList_SelectionChanged"
+                                          DoubleTapped="JumpHostsList_DoubleTapped"
+                                          Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                                <ListView.Header>
                                         <Grid Padding="12,8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Background="Transparent">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="2*"/>
@@ -516,11 +598,11 @@
                                     </ListView.ItemTemplate>
                                 </ListView>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="Add" Click="BtnAddJumpHost_Click" Width="70"/>
-                                    <Button Content="Edit" Click="BtnEditJumpHost_Click" Width="70"/>
-                                    <Button Content="Delete" Click="BtnDeleteJumpHost_Click" Width="70"/>
-                                    <Button Content="&#xE70E;" FontFamily="Segoe Fluent Icons" Click="BtnMoveJumpHostUp_Click" ToolTipService.ToolTip="Move Up" Width="40"/>
-                                    <Button Content="&#xE70D;" FontFamily="Segoe Fluent Icons" Click="BtnMoveJumpHostDown_Click" ToolTipService.ToolTip="Move Down" Width="40"/>
+                                    <Button Content="Add" Click="BtnAddJumpHost_Click" Width="70" />
+                                    <Button x:Name="BtnEditJumpHost" Content="Edit" Click="BtnEditJumpHost_Click" Width="70" IsEnabled="False" />
+                                    <Button x:Name="BtnDeleteJumpHost" Content="Delete" Click="BtnDeleteJumpHost_Click" Width="70" IsEnabled="False" />
+                                    <Button x:Name="BtnMoveJumpHostUp" Content="&#xE70E;" FontFamily="Segoe Fluent Icons" Click="BtnMoveJumpHostUp_Click" ToolTipService.ToolTip="Move Up" Width="40" IsEnabled="False" />
+                                    <Button x:Name="BtnMoveJumpHostDown" Content="&#xE70D;" FontFamily="Segoe Fluent Icons" Click="BtnMoveJumpHostDown_Click" ToolTipService.ToolTip="Move Down" Width="40" IsEnabled="False" />
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
@@ -532,11 +614,16 @@
 
         <!-- Action Buttons attached to the Window -->
         <Border Grid.Row="1" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="24,16" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
-                <Button Content="Save" Style="{ThemeResource AccentButtonStyle}" Click="Save_Click" Width="100"/>
-                <Button Content="Cancel" Click="Cancel_Click" Width="100"/>
+            <StackPanel Spacing="12">
+                <InfoBar x:Name="ValidationInfoBar"
+                         Severity="Error"
+                         IsOpen="False"
+                         IsClosable="True" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
+                    <Button Content="Save" Style="{ThemeResource AccentButtonStyle}" Click="Save_Click" Width="100"/>
+                    <Button Content="Cancel" Click="Cancel_Click" Width="100"/>
+                </StackPanel>
             </StackPanel>
         </Border>
-
     </Grid>
 </Window>

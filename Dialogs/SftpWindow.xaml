@@ -17,309 +17,349 @@
 
         <!-- Resources -->
         <Grid.Resources>
-            <!-- Windows 11 File Explorer Toolbar Button Style -->
-            <Style x:Key="ExplorerToolbarButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Width" Value="34" />
-                <Setter Property="Height" Value="34" />
-                <Setter Property="Padding" Value="0" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="VerticalAlignment" Value="Center" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="RootBorder"
-                                    Background="{TemplateBinding Background}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"
-                                    Padding="{TemplateBinding Padding}">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="#0D000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="#16000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <VisualState.Setters>
-                                                <Setter Target="ContentPresenter.Foreground" Value="#A6A6A6" />
-                                                <Setter Target="RootBorder.Opacity" Value="0.65" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <ContentPresenter x:Name="ContentPresenter"
-                                                  Foreground="{TemplateBinding Foreground}"
-                                                  HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center" />
-                            </Border>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="PaneBackgroundBrush" Color="#FFFFFF" />
+                        <SolidColorBrush x:Key="CommandBarBackgroundBrush" Color="#F8F8F8" />
+                        <SolidColorBrush x:Key="AddressBarBackgroundBrush" Color="#FFFFFF" />
+                        <SolidColorBrush x:Key="FlyoutBackgroundBrush" Color="#FCFCFC" />
+                        <SolidColorBrush x:Key="PaneBorderBrush" Color="#E5E5E5" />
+                        <SolidColorBrush x:Key="PrimaryTextBrush" Color="#222222" />
+                        <SolidColorBrush x:Key="SecondaryTextBrush" Color="#555555" />
+                        <SolidColorBrush x:Key="SubtleHoverBrush" Color="#0D000000" />
+                        <SolidColorBrush x:Key="SubtlePressedBrush" Color="#16000000" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#EBF4FC" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#DCEBFA" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#DCEBFA" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#CCE4F7" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#CCE4F7" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                        <SolidColorBrush x:Key="PaneBackgroundBrush" Color="#1E1E1E" />
+                        <SolidColorBrush x:Key="CommandBarBackgroundBrush" Color="#252526" />
+                        <SolidColorBrush x:Key="AddressBarBackgroundBrush" Color="#252526" />
+                        <SolidColorBrush x:Key="FlyoutBackgroundBrush" Color="#2B2B2B" />
+                        <SolidColorBrush x:Key="PaneBorderBrush" Color="#383838" />
+                        <SolidColorBrush x:Key="PrimaryTextBrush" Color="#F3F3F3" />
+                        <SolidColorBrush x:Key="SecondaryTextBrush" Color="#A6A6A6" />
+                        <SolidColorBrush x:Key="SubtleHoverBrush" Color="#14FFFFFF" />
+                        <SolidColorBrush x:Key="SubtlePressedBrush" Color="#22FFFFFF" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#2A2D2E" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#094771" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#094771" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#0E5A8A" />
+                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#0E5A8A" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
 
-            <!-- Windows 11 Context Menu Top Quick-Action Button Style (Icon above Label) -->
-            <Style x:Key="ContextTopActionButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="VerticalAlignment" Value="Stretch" />
-                <Setter Property="Padding" Value="4,8" />
-                <Setter Property="Margin" Value="2" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="RootBorder"
-                                    Background="{TemplateBinding Background}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"
-                                    Padding="{TemplateBinding Padding}">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="#0D000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="#16000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
+                <!-- Windows 11 File Explorer Toolbar Button Style -->
+                <Style x:Key="ExplorerToolbarButtonStyle" TargetType="Button">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Width" Value="34" />
+                    <Setter Property="Height" Value="34" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="CornerRadius" Value="4" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="RootBorder"
+                                        Background="{TemplateBinding Background}"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Padding="{TemplateBinding Padding}">
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal" />
+                                            <VisualState x:Name="PointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Background" Value="{ThemeResource SubtleHoverBrush}" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Background" Value="{ThemeResource SubtlePressedBrush}" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled">
+                                                <VisualState.Setters>
+                                                    <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource SecondaryTextBrush}" />
+                                                    <Setter Target="RootBorder.Opacity" Value="0.45" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                    <ContentPresenter x:Name="ContentPresenter"
+                                                      Foreground="{TemplateBinding Foreground}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
 
-            <!-- Windows 11 Context Menu List Item Style -->
-            <Style x:Key="ContextListItemButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                <Setter Property="Padding" Value="10,7" />
-                <Setter Property="Margin" Value="2,1" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="RootBorder"
-                                    Background="{TemplateBinding Background}"
-                                    CornerRadius="{TemplateBinding CornerRadius}"
-                                    Padding="{TemplateBinding Padding}">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="#0D000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootBorder.Background" Value="#16000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                            </Border>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
+                <!-- Windows 11 Context Menu Top Quick-Action Button Style (Icon above Label) -->
+                <Style x:Key="ContextTopActionButtonStyle" TargetType="Button">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter Property="VerticalAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="4,8" />
+                    <Setter Property="Margin" Value="2" />
+                    <Setter Property="CornerRadius" Value="4" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="RootBorder"
+                                        Background="{TemplateBinding Background}"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Padding="{TemplateBinding Padding}">
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal" />
+                                            <VisualState x:Name="PointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Background" Value="{ThemeResource SubtleHoverBrush}" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Background" Value="{ThemeResource SubtlePressedBrush}" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Opacity" Value="0.4" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
 
-            <!-- Windows 11 File Explorer ListView Hover & Selection Brushes -->
-            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#EBF4FC" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#DCEBFA" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#DCEBFA" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#CCE4F7" />
-            <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#CCE4F7" />
+                <!-- Windows 11 Context Menu List Item Style -->
+                <Style x:Key="ContextListItemButtonStyle" TargetType="Button">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="10,7" />
+                    <Setter Property="Margin" Value="2,1" />
+                    <Setter Property="CornerRadius" Value="4" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="RootBorder"
+                                        Background="{TemplateBinding Background}"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Padding="{TemplateBinding Padding}">
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal" />
+                                            <VisualState x:Name="PointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Background" Value="{ThemeResource SubtleHoverBrush}" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Background" Value="{ThemeResource SubtlePressedBrush}" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootBorder.Opacity" Value="0.4" />
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                    <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
 
-            <!-- Windows 11 File Explorer Style Right-Click Flyout -->
-            <Flyout x:Name="FileContextMenu">
-                <Flyout.FlyoutPresenterStyle>
-                    <Style TargetType="FlyoutPresenter">
-                        <Setter Property="Padding" Value="4" />
-                        <Setter Property="CornerRadius" Value="8" />
-                        <Setter Property="Background" Value="#FCFCFC" />
-                        <Setter Property="BorderBrush" Value="#E0E0E0" />
-                        <Setter Property="BorderThickness" Value="1" />
-                        <Setter Property="MinWidth" Value="310" />
-                    </Style>
-                </Flyout.FlyoutPresenterStyle>
+                <!-- Windows 11 File Explorer Style Right-Click Flyout -->
+                <Flyout x:Name="FileContextMenu">
+                    <Flyout.FlyoutPresenterStyle>
+                        <Style TargetType="FlyoutPresenter">
+                            <Setter Property="Padding" Value="4" />
+                            <Setter Property="CornerRadius" Value="8" />
+                            <Setter Property="Background" Value="{ThemeResource FlyoutBackgroundBrush}" />
+                            <Setter Property="BorderBrush" Value="{ThemeResource PaneBorderBrush}" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="MinWidth" Value="310" />
+                        </Style>
+                    </Flyout.FlyoutPresenterStyle>
 
-                <StackPanel x:Name="FileContextMenuPanel">
-                    <!-- Top Row: Large Icons with Labels (Cut | Copy | Paste | Rename | Delete) -->
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <Button Grid.Column="0" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextCut_Click">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE8C6;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
-                                <TextBlock Text="Cut" FontSize="11" Foreground="#2B2B2B" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-
-                        <Border Grid.Column="1" Background="#E5E5E5" Margin="0,8" />
-
-                        <Button Grid.Column="2" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextCopy_Click">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE8C8;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
-                                <TextBlock Text="Copy" FontSize="11" Foreground="#2B2B2B" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-
-                        <Border Grid.Column="3" Background="#E5E5E5" Margin="0,8" />
-
-                        <Button Grid.Column="4" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextPaste_Click">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE77F;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
-                                <TextBlock Text="Paste" FontSize="11" Foreground="#2B2B2B" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-
-                        <Border Grid.Column="5" Background="#E5E5E5" Margin="0,8" />
-
-                        <Button Grid.Column="6" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextRename_Click">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE8AC;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
-                                <TextBlock Text="Rename" FontSize="11" Foreground="#2B2B2B" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-
-                        <Border Grid.Column="7" Background="#E5E5E5" Margin="0,8" />
-
-                        <Button Grid.Column="8" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextDelete_Click">
-                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE74D;" FontSize="18" Foreground="#4A4A4A" HorizontalAlignment="Center" />
-                                <TextBlock Text="Delete" FontSize="11" Foreground="#2B2B2B" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-
-                    <!-- Divider -->
-                    <Border Height="1" Background="#E5E5E5" Margin="4,4" />
-
-                    <!-- Open Action -->
-                    <Button x:Name="ContextOpenButton" Style="{StaticResource ContextListItemButtonStyle}" Click="ContextOpen_Click">
+                    <StackPanel x:Name="FileContextMenuPanel">
+                        <!-- Top Row: Large Icons with Labels (Cut | Copy | Paste | Rename | Delete) -->
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="1" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE8E5;" FontSize="15" Foreground="#2E7D5B" />
-                                <TextBlock Text="Open" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Grid.Column="1"
-                                       Text="Enter"
-                                       FontSize="12"
-                                       Foreground="#767676"
-                                       VerticalAlignment="Center"
-                                       Margin="24,0,2,0" />
+
+                            <Button x:Name="ContextCutButton" Grid.Column="0" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextCut_Click">
+                                <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8C6;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Cut" FontSize="11" Foreground="{ThemeResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <Border Grid.Column="1" Background="{ThemeResource PaneBorderBrush}" Margin="0,8" />
+
+                            <Button x:Name="ContextCopyButton" Grid.Column="2" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextCopy_Click">
+                                <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Copy" FontSize="11" Foreground="{ThemeResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <Border Grid.Column="3" Background="{ThemeResource PaneBorderBrush}" Margin="0,8" />
+
+                            <Button x:Name="ContextPasteButton" Grid.Column="4" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextPaste_Click">
+                                <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE77F;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Paste" FontSize="11" Foreground="{ThemeResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <Border Grid.Column="5" Background="{ThemeResource PaneBorderBrush}" Margin="0,8" />
+
+                            <Button x:Name="ContextRenameButton" Grid.Column="6" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextRename_Click">
+                                <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8AC;" FontSize="18" Foreground="#1976D4" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Rename" FontSize="11" Foreground="{ThemeResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <Border Grid.Column="7" Background="{ThemeResource PaneBorderBrush}" Margin="0,8" />
+
+                            <Button x:Name="ContextDeleteButton" Grid.Column="8" Style="{StaticResource ContextTopActionButtonStyle}" Click="ContextDelete_Click">
+                                <StackPanel Spacing="5" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="18" Foreground="{ThemeResource SecondaryTextBrush}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Delete" FontSize="11" Foreground="{ThemeResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
-                    </Button>
 
-                    <!-- Folder Action -->
-                    <Button Style="{StaticResource ContextListItemButtonStyle}" Click="ContextNewFolder_Click">    
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8F4;" FontSize="15" Foreground="#D49B2A" />
-                            <TextBlock Text="New Folder" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                        <!-- Divider -->
+                        <Border Height="1" Background="{ThemeResource PaneBorderBrush}" Margin="4,4" />
 
-                    <!-- Divider -->
-                    <Border Height="1" Background="#E5E5E5" Margin="4,4" />
+                        <!-- Open Action -->
+                        <Button x:Name="ContextOpenButton" Style="{StaticResource ContextListItemButtonStyle}" Click="ContextOpen_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8E5;" FontSize="15" Foreground="#2E7D5B" />
+                                    <TextBlock Text="Open" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1"
+                                           Text="Enter"
+                                           FontSize="12"
+                                           Foreground="{ThemeResource SecondaryTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="24,0,2,0" />
+                            </Grid>
+                        </Button>
 
-                    <!-- SFTP Transfer Actions -->
-                    <Button Style="{StaticResource ContextListItemButtonStyle}" Click="Download_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="#1976D4" />
-                            <TextBlock Text="Download" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                        <!-- Folder Action -->
+                        <Button x:Name="ContextNewFolderButton" Style="{StaticResource ContextListItemButtonStyle}" Click="ContextNewFolder_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE8F4;" FontSize="15" Foreground="#D49B2A" />
+                                <TextBlock Text="New Folder" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
 
-                    <Button Style="{StaticResource ContextListItemButtonStyle}" Click="Upload_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE898;" FontSize="15" Foreground="#1976D4" />
-                            <TextBlock Text="Upload" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                        <!-- Divider -->
+                        <Border Height="1" Background="{ThemeResource PaneBorderBrush}" Margin="4,4" />
 
-                    <Button Style="{StaticResource ContextListItemButtonStyle}" Click="Resume_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE768;" FontSize="15" Foreground="#2E7D5B" />
-                            <TextBlock Text="Resume" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                        <!-- SFTP Transfer Actions -->
+                        <Button x:Name="ContextDownloadButton" Style="{StaticResource ContextListItemButtonStyle}" Click="Download_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="#1976D4" />
+                                <TextBlock Text="Download" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
 
-                    <!-- Divider -->
-                    <Border Height="1" Background="#E5E5E5" Margin="4,4" />
+                        <Button x:Name="ContextUploadButton" Style="{StaticResource ContextListItemButtonStyle}" Click="Upload_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE898;" FontSize="15" Foreground="#1976D4" />
+                                <TextBlock Text="Upload" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
 
-                    <!-- Utility Actions -->
-                    <Button Style="{StaticResource ContextListItemButtonStyle}" Click="Search_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="#4A4A4A" />
-                            <TextBlock Text="Search" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                        <Button x:Name="ContextResumeButton" Style="{StaticResource ContextListItemButtonStyle}" Click="Resume_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE768;" FontSize="15" Foreground="#2E7D5B" />
+                                <TextBlock Text="Resume" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
 
-                    <Button Style="{StaticResource ContextListItemButtonStyle}" Click="ContextCalculateSize_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8EF;" FontSize="15" Foreground="#4A4A4A" />
-                            <TextBlock Text="Calculate Size" FontSize="13" Foreground="#222222" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Flyout>
+                        <!-- Divider -->
+                        <Border Height="1" Background="{ThemeResource PaneBorderBrush}" Margin="4,4" />
 
-            <MenuFlyout x:Name="HeaderContextMenu">
-                <MenuFlyoutItem Text="Size All Columns to Fit" IsEnabled="False" />
-                <MenuFlyoutSeparator />
-                <ToggleMenuFlyoutItem Text="Name" IsChecked="True" IsEnabled="False" />
-                <ToggleMenuFlyoutItem x:Name="MenuToggleDate" Text="Date modified" IsChecked="True" Click="ToggleColumn_Click" />
-                <ToggleMenuFlyoutItem x:Name="MenuToggleType" Text="Type" IsChecked="True" Click="ToggleColumn_Click" />
-                <ToggleMenuFlyoutItem x:Name="MenuToggleSize" Text="Size" IsChecked="True" Click="ToggleColumn_Click" />
-            </MenuFlyout>
+                        <!-- Utility Actions -->
+                        <Button x:Name="ContextSearchButton" Style="{StaticResource ContextListItemButtonStyle}" Click="Search_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="{ThemeResource SecondaryTextBrush}" />
+                                <TextBlock Text="Search" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
 
-            <MenuFlyout x:Name="SearchResultsContextMenu">
-                <MenuFlyoutItem Text="Open" Click="SearchResultOpen_Click">
-                    <MenuFlyoutItem.Icon>
-                        <FontIcon Glyph="&#xE8E5;" />
-                    </MenuFlyoutItem.Icon>
-                </MenuFlyoutItem>
-                <MenuFlyoutItem Text="Go to location" Click="SearchResultGoToLocation_Click">
-                    <MenuFlyoutItem.Icon>
-                        <FontIcon Glyph="&#xE8A0;" />
-                    </MenuFlyoutItem.Icon>
-                </MenuFlyoutItem>
-            </MenuFlyout>
+                        <Button x:Name="ContextCalculateSizeButton" Style="{StaticResource ContextListItemButtonStyle}" Click="ContextCalculateSize_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE8EF;" FontSize="15" Foreground="{ThemeResource SecondaryTextBrush}" />
+                                <TextBlock Text="Calculate Size" FontSize="13" Foreground="{ThemeResource PrimaryTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Flyout>
+
+                <MenuFlyout x:Name="HeaderContextMenu">
+                    <MenuFlyoutItem Text="Size All Columns to Fit" Click="SizeAllColumnsToFit_Click" />
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem Text="Name" IsChecked="True" IsEnabled="False" />
+                    <ToggleMenuFlyoutItem x:Name="MenuToggleDate" Text="Date modified" IsChecked="True" Click="ToggleColumn_Click" />
+                    <ToggleMenuFlyoutItem x:Name="MenuToggleType" Text="Type" IsChecked="True" Click="ToggleColumn_Click" />
+                    <ToggleMenuFlyoutItem x:Name="MenuToggleSize" Text="Size" IsChecked="True" Click="ToggleColumn_Click" />
+                </MenuFlyout>
+                                
+                <MenuFlyout x:Name="SearchResultsContextMenu">
+                    <MenuFlyoutItem Text="Open" Click="SearchResultOpen_Click">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8E5;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Go to location" Click="SearchResultGoToLocation_Click">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8A0;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </ResourceDictionary>
         </Grid.Resources>
 
-        <!-- Edge-to-edge flush container with zero outer white space -->
-        <Grid Padding="0" Background="White">
+        <!-- Edge-to-edge flush container -->
+        <Grid Padding="0" Background="{ThemeResource PaneBackgroundBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -327,8 +367,8 @@
 
             <!-- Windows 11 File Explorer Style Top Command Bar -->
             <Border Grid.Row="0"
-                    Background="#F8F8F8"
-                    BorderBrush="#E5E5E5"
+                    Background="{ThemeResource CommandBarBackgroundBrush}"
+                    BorderBrush="{ThemeResource PaneBorderBrush}"
                     BorderThickness="0,1,0,1"
                     CornerRadius="0"
                     Padding="8,4"
@@ -360,7 +400,7 @@
                     </Button>
 
                     <!-- Vertical Separator -->
-                    <Border Width="1" Height="20" Background="#E0E0E0" Margin="6,0" VerticalAlignment="Center" />
+                    <Border Width="1" Height="20" Background="{ThemeResource PaneBorderBrush}" Margin="6,0" VerticalAlignment="Center" />
 
                     <!-- Group 2: Navigation & Search (Refresh, Search) -->
                     <Button x:Name="ToolbarRefreshButton"
@@ -380,7 +420,7 @@
                     </Button>
 
                     <!-- Vertical Separator -->
-                    <Border Width="1" Height="20" Background="#E0E0E0" Margin="6,0" VerticalAlignment="Center" />
+                    <Border Width="1" Height="20" Background="{ThemeResource PaneBorderBrush}" Margin="6,0" VerticalAlignment="Center" />
 
                     <!-- Group 3: File Operations (Cut, Copy, Paste, Delete, Rename) -->
                     <Button x:Name="ToolbarCutButton"
@@ -434,23 +474,20 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Continuous 1px vertical hairline separating Local and Remote panels -->
-                <Border Grid.Column="1" Background="#E5E5E5" />
+                <Border Grid.Column="1" Background="{ThemeResource PaneBorderBrush}" />
 
                 <!-- Left Pane: Local Files -->
-                <Grid Grid.Column="0" Background="White">
+                <Grid Grid.Column="0" Background="{ThemeResource PaneBackgroundBrush}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <!-- Address Bar -->
                         <RowDefinition Height="Auto" />
-                        <!-- Sticky Header -->
                         <RowDefinition Height="*" />
-                        <!-- File List -->
                     </Grid.RowDefinitions>
 
                     <!-- Row 0: Local Address Bar -->
                     <Border Grid.Row="0"
-                            Background="White"
-                            BorderBrush="#E5E5E5"
+                            Background="{ThemeResource PaneBackgroundBrush}"
+                            BorderBrush="{ThemeResource PaneBorderBrush}"
                             BorderThickness="0,0,0,1"
                             CornerRadius="0"
                             Padding="8,5"
@@ -463,18 +500,18 @@
                             <FontIcon Grid.Column="0"
                                       Glyph="&#xE7F4;"
                                       FontSize="15"
-                                      Foreground="#555555"
+                                      Foreground="{ThemeResource SecondaryTextBrush}"
                                       VerticalAlignment="Center"
                                       Margin="4,0,10,0"
                                       ToolTipService.ToolTip="Local machine" />
                             <Border Grid.Column="1"
-                                    BorderBrush="#E5E5E5"
+                                    BorderBrush="{ThemeResource PaneBorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="0"
                                     HorizontalAlignment="Stretch"
                                     MinHeight="30"
                                     Tapped="LocalAddressBar_Tapped"
-                                    Background="White">
+                                    Background="{ThemeResource AddressBarBackgroundBrush}">
                                 <Grid>
                                     <StackPanel x:Name="LocalPathContainer" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,6,0" />
                                     <TextBox x:Name="LocalPathInput" Visibility="Collapsed" VerticalAlignment="Center" Margin="0" BorderThickness="0" CornerRadius="0" Background="Transparent" KeyDown="LocalPathInput_KeyDown" LostFocus="LocalPathInput_LostFocus" />
@@ -484,7 +521,7 @@
                     </Border>
 
                     <!-- Row 1: STICKY HEADER (Windows 11 File Explorer style) -->
-                    <Grid Grid.Row="1" Height="30" Padding="8,0,0,0" BorderBrush="#E5E5E5" BorderThickness="0,0,0,1" Background="White" RightTapped="Header_RightTapped">
+                    <Grid Grid.Row="1" Height="30" Padding="8,0,0,0" BorderBrush="{ThemeResource PaneBorderBrush}" BorderThickness="0,0,0,1" Background="{ThemeResource PaneBackgroundBrush}" RightTapped="Header_RightTapped">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{Binding ElementName=RootWindow, Path=LocalNameColGridLength, Mode=OneWay}" />
                             <ColumnDefinition Width="{Binding ElementName=RootWindow, Path=LocalDateColGridLength, Mode=OneWay}" />
@@ -493,41 +530,41 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid Grid.Column="0" Background="Transparent" Tapped="LocalHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Name">
-                            <FontIcon x:Name="LocalSortIconName" Glyph="&#xE70E;" FontSize="9" Foreground="#666666" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Name" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="4,3,8,0"/>
+                            <FontIcon x:Name="LocalSortIconName" Glyph="&#xE70E;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Name" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="4,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="LocalName">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="LocalName" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                         <Grid Grid.Column="1" x:Name="LocalHeaderDate" Background="Transparent" Tapped="LocalHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Date">
-                            <FontIcon x:Name="LocalSortIconDate" Glyph="&#xE70D;" FontSize="9" Foreground="#666666" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Date modified" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="10,3,8,0"/>
+                            <FontIcon x:Name="LocalSortIconDate" Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Date modified" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="LocalDate">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="LocalDate" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                         <Grid Grid.Column="2" x:Name="LocalHeaderType" Background="Transparent" Tapped="LocalHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Type">
-                            <FontIcon x:Name="LocalSortIconType" Glyph="&#xE70E;" FontSize="9" Foreground="#666666" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Type" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="10,3,8,0"/>
+                            <FontIcon x:Name="LocalSortIconType" Glyph="&#xE70E;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Type" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="LocalType">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="LocalType" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                         <Grid Grid.Column="3" x:Name="LocalHeaderSize" Background="Transparent" Tapped="LocalHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Size">
-                            <FontIcon x:Name="LocalSortIconSize" Glyph="&#xE70D;" FontSize="9" Foreground="#666666" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Size" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="10,3,8,0"/>
+                            <FontIcon x:Name="LocalSortIconSize" Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Size" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="LocalSize">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="LocalSize" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                     </Grid>
 
                     <!-- Row 2: LISTVIEW -->
-                    <ListView x:Name="LocalFileList" CharacterReceived="FileList_CharacterReceived" Grid.Row="2" Background="White" BorderBrush="Transparent" BorderThickness="0" 
+                    <ListView x:Name="LocalFileList" CharacterReceived="FileList_CharacterReceived" Grid.Row="2" Background="{ThemeResource PaneBackgroundBrush}" BorderBrush="Transparent" BorderThickness="0" 
                         SelectionChanged="FileList_SelectionChanged"
                         DoubleTapped="LocalFileList_DoubleTapped" SelectionMode="Extended"
                         GotFocus="LocalFileList_GotFocus" PointerPressed="LocalFileList_PointerPressed"
@@ -563,9 +600,9 @@
                                         </Grid>
                                     </StackPanel>
 
-                                    <TextBlock Grid.Column="1" Text="{Binding FormattedDate}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding DateVisibility, Mode=OneWay}" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Type}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding TypeVisibility, Mode=OneWay}" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Grid.Column="3" Text="{Binding FormattedSize}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding SizeVisibility, Mode=OneWay}" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding FormattedDate}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding DateVisibility, Mode=OneWay}" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Type}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding TypeVisibility, Mode=OneWay}" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding FormattedSize}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding SizeVisibility, Mode=OneWay}" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -573,20 +610,17 @@
                 </Grid>
 
                 <!-- Right Pane: Remote Files -->
-                <Grid Grid.Column="2" Background="White">
+                <Grid Grid.Column="2" Background="{ThemeResource PaneBackgroundBrush}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <!-- Address Bar -->
                         <RowDefinition Height="Auto" />
-                        <!-- Sticky Header -->
                         <RowDefinition Height="*" />
-                        <!-- File List -->
                     </Grid.RowDefinitions>
 
                     <!-- Row 0: Remote Address Bar -->
                     <Border Grid.Row="0"
-                            Background="White"
-                            BorderBrush="#E5E5E5"
+                            Background="{ThemeResource PaneBackgroundBrush}"
+                            BorderBrush="{ThemeResource PaneBorderBrush}"
                             BorderThickness="0,0,0,1"
                             CornerRadius="0"
                             Padding="8,5"
@@ -599,18 +633,18 @@
                             <FontIcon Grid.Column="0"
                                       Glyph="&#xE968;"
                                       FontSize="15"
-                                      Foreground="#555555"
+                                      Foreground="{ThemeResource SecondaryTextBrush}"
                                       VerticalAlignment="Center"
                                       Margin="4,0,10,0"
                                       ToolTipService.ToolTip="Remote server" />
                             <Border Grid.Column="1"
-                                    BorderBrush="#E5E5E5"
+                                    BorderBrush="{ThemeResource PaneBorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="0"
                                     HorizontalAlignment="Stretch"
                                     MinHeight="30"
                                     Tapped="RemoteAddressBar_Tapped"
-                                    Background="White">
+                                    Background="{ThemeResource AddressBarBackgroundBrush}">
                                 <Grid>
                                     <StackPanel x:Name="RemotePathContainer" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,6,0" />
                                     <TextBox x:Name="RemotePathInput" Visibility="Collapsed" VerticalAlignment="Center" Margin="0" BorderThickness="0" CornerRadius="0" Background="Transparent" KeyDown="RemotePathInput_KeyDown" LostFocus="RemotePathInput_LostFocus" />
@@ -620,7 +654,7 @@
                     </Border>
 
                     <!-- Row 1: STICKY HEADER (Windows 11 File Explorer style) -->
-                    <Grid Grid.Row="1" Height="30" Padding="8,0,0,0" BorderBrush="#E5E5E5" BorderThickness="0,0,0,1" Background="White" RightTapped="Header_RightTapped">
+                    <Grid Grid.Row="1" Height="30" Padding="8,0,0,0" BorderBrush="{ThemeResource PaneBorderBrush}" BorderThickness="0,0,0,1" Background="{ThemeResource PaneBackgroundBrush}" RightTapped="Header_RightTapped">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{Binding ElementName=RootWindow, Path=RemoteNameColGridLength, Mode=OneWay}" />
                             <ColumnDefinition Width="{Binding ElementName=RootWindow, Path=RemoteDateColGridLength, Mode=OneWay}" />
@@ -629,41 +663,41 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid Grid.Column="0" Background="Transparent" Tapped="RemoteHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Name">
-                            <FontIcon x:Name="RemoteSortIconName" Glyph="&#xE70E;" FontSize="9" Foreground="#666666" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Name" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="4,3,8,0"/>
+                            <FontIcon x:Name="RemoteSortIconName" Glyph="&#xE70E;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Name" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="4,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="RemoteName">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="RemoteName" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                         <Grid Grid.Column="1" x:Name="RemoteHeaderDate" Background="Transparent" Tapped="RemoteHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Date">
-                            <FontIcon x:Name="RemoteSortIconDate" Glyph="&#xE70D;" FontSize="9" Foreground="#666666" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Date modified" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="10,3,8,0"/>
+                            <FontIcon x:Name="RemoteSortIconDate" Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Date modified" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="RemoteDate">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="RemoteDate" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                         <Grid Grid.Column="2" x:Name="RemoteHeaderType" Background="Transparent" Tapped="RemoteHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Type">
-                            <FontIcon x:Name="RemoteSortIconType" Glyph="&#xE70E;" FontSize="9" Foreground="#666666" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Type" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="10,3,8,0"/>
+                            <FontIcon x:Name="RemoteSortIconType" Glyph="&#xE70E;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Type" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="RemoteType">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="RemoteType" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                         <Grid Grid.Column="3" x:Name="RemoteHeaderSize" Background="Transparent" Tapped="RemoteHeader_Tapped" PointerEntered="HeaderColumn_PointerEntered" PointerExited="HeaderColumn_PointerExited" Tag="Size">
-                            <FontIcon x:Name="RemoteSortIconSize" Glyph="&#xE70D;" FontSize="9" Foreground="#666666" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            <TextBlock Text="Size" FontSize="12" Foreground="#555555" VerticalAlignment="Center" Margin="10,3,8,0"/>
+                            <FontIcon x:Name="RemoteSortIconSize" Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource SecondaryTextBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0"/>
+                            <TextBlock Text="Size" FontSize="12" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,3,8,0"/>
                             <local:SplitterContainer Width="12" HorizontalAlignment="Right" Margin="0,0,-6,0" Canvas.ZIndex="10" Background="Transparent" Tapped="ColumnSplitter_Tapped" DoubleTapped="ColumnSplitter_DoubleTapped" Tag="RemoteSize">
-                                <Border Width="1" Background="#E5E5E5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
+                                <Border Width="1" Background="{ThemeResource PaneBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch" Margin="0"/>
                                 <Thumb HorizontalAlignment="Stretch" DragDelta="ColumnSplitter_DragDelta" Tag="RemoteSize" Opacity="0" />
                             </local:SplitterContainer>
                         </Grid>
                     </Grid>
 
                     <!-- Row 2: LISTVIEW -->
-                    <ListView x:Name="RemoteFileList" CharacterReceived="FileList_CharacterReceived" Grid.Row="2" Background="White" BorderBrush="Transparent" BorderThickness="0" 
+                    <ListView x:Name="RemoteFileList" CharacterReceived="FileList_CharacterReceived" Grid.Row="2" Background="{ThemeResource PaneBackgroundBrush}" BorderBrush="Transparent" BorderThickness="0" 
                         SelectionChanged="FileList_SelectionChanged"
                         DoubleTapped="RemoteFileList_DoubleTapped" SelectionMode="Extended"
                         GotFocus="RemoteFileList_GotFocus" PointerPressed="RemoteFileList_PointerPressed"
@@ -699,9 +733,9 @@
                                         </Grid>
                                     </StackPanel>
 
-                                    <TextBlock Grid.Column="1" Text="{Binding FormattedDate}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding DateVisibility, Mode=OneWay}" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Type}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding TypeVisibility, Mode=OneWay}" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Grid.Column="3" Text="{Binding FormattedSize}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding SizeVisibility, Mode=OneWay}" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding FormattedDate}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding DateVisibility, Mode=OneWay}" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Type}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding TypeVisibility, Mode=OneWay}" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding FormattedSize}" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding SizeVisibility, Mode=OneWay}" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -712,7 +746,7 @@
 
         <!-- Search Results Overlay Modal -->
         <Grid x:Name="SearchResultsOverlay" Background="#80000000" Visibility="Collapsed" Canvas.ZIndex="90">
-            <Border Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Width="750" Height="450" CornerRadius="8" VerticalAlignment="Center" HorizontalAlignment="Center" BorderBrush="Gray" BorderThickness="1">
+            <Border Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Width="750" Height="450" CornerRadius="8" VerticalAlignment="Center" HorizontalAlignment="Center" BorderBrush="{ThemeResource PaneBorderBrush}" BorderThickness="1">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -721,21 +755,21 @@
                     </Grid.RowDefinitions>
 
                     <!-- Header -->
-                    <Grid Grid.Row="0" Background="#F0F0F0" Padding="15,10" CornerRadius="8,8,0,0">
+                    <Grid Grid.Row="0" Background="{ThemeResource CommandBarBackgroundBrush}" Padding="15,10" CornerRadius="8,8,0,0">
                         <TextBlock x:Name="SearchResultsTitle" Text="Search Results" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
                         <Button Content="&#xE711;" FontFamily="Segoe Fluent Icons" Background="Transparent" BorderThickness="0" HorizontalAlignment="Right" VerticalAlignment="Center" Click="CloseSearchResults_Click" Width="36" Height="36" ToolTipService.ToolTip="Close"/>
                     </Grid>
 
                     <!-- Results List -->
-                    <ListView x:Name="SearchResultsList" Grid.Row="1" BorderBrush="LightGray" BorderThickness="0,1,0,1" SelectionMode="Single" RightTapped="SearchResultsList_RightTapped" DoubleTapped="SearchResultsList_DoubleTapped">
+                    <ListView x:Name="SearchResultsList" Grid.Row="1" BorderBrush="{ThemeResource PaneBorderBrush}" BorderThickness="0,1,0,1" SelectionMode="Single" RightTapped="SearchResultsList_RightTapped" DoubleTapped="SearchResultsList_DoubleTapped">
                         <ListView.Header>
-                            <Grid Padding="15,5,10,5" BorderBrush="LightGray" BorderThickness="0,0,0,1">
+                            <Grid Padding="15,5,10,5" BorderBrush="{ThemeResource PaneBorderBrush}" BorderThickness="0,0,0,1">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="250" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Name" FontWeight="SemiBold" Foreground="Gray"/>
-                                <TextBlock Grid.Column="1" Text="Location" FontWeight="SemiBold" Foreground="Gray"/>
+                                <TextBlock Grid.Column="0" Text="Name" FontWeight="SemiBold" Foreground="{ThemeResource SecondaryTextBrush}"/>
+                                <TextBlock Grid.Column="1" Text="Location" FontWeight="SemiBold" Foreground="{ThemeResource SecondaryTextBrush}"/>
                             </Grid>
                         </ListView.Header>
                         <ListView.ItemTemplate>
@@ -753,14 +787,14 @@
                                         <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                     <!-- Full Path Display -->
-                                    <TextBlock Grid.Column="1" Text="{Binding FullPath}" VerticalAlignment="Center" Foreground="Gray" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding FullPath}" VerticalAlignment="Center" Foreground="{ThemeResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
 
                     <!-- Footer with Close Button -->
-                    <Grid Grid.Row="2" Background="#F0F0F0" Padding="15,10" CornerRadius="0,0,8,8">
+                    <Grid Grid.Row="2" Background="{ThemeResource CommandBarBackgroundBrush}" Padding="15,10" CornerRadius="0,0,8,8">
                         <Button Content="Close" HorizontalAlignment="Right" Width="100" Click="CloseSearchResults_Click" />
                     </Grid>
                 </Grid>
@@ -769,20 +803,70 @@
 
         <!-- Loading Overlay for File Transfers and Searches -->
         <Grid x:Name="ProgressOverlay" Background="#80000000" Visibility="Collapsed" Canvas.ZIndex="100">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="30" CornerRadius="8" Width="400">
-                <TextBlock x:Name="ProgressText" Text="Transferring..." FontWeight="SemiBold" Margin="0,0,0,10" TextWrapping="Wrap"/>
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+                    BorderBrush="{ThemeResource PaneBorderBrush}"
+                    BorderThickness="1"
+                    Padding="28"
+                    CornerRadius="8"
+                    Width="460">
+                <StackPanel>
+                    <TextBlock x:Name="ProgressText"
+                               Text="Transferring..."
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Margin="0,0,0,6"
+                               TextWrapping="Wrap" />
 
-                <!-- Modern Progress Bar -->
-                <ProgressBar x:Name="TransferProgressBar" IsIndeterminate="True" Minimum="0" Maximum="100" Value="0" Height="4" Margin="0,0,0,15"/>
+                    <TextBlock x:Name="ProgressFileText"
+                               Text=""
+                               FontSize="12"
+                               Foreground="{ThemeResource SecondaryTextBrush}"
+                               Margin="0,0,0,10"
+                               TextTrimming="CharacterEllipsis"
+                               Visibility="Collapsed" />
 
-                <TextBlock x:Name="ProgressDetailsText" Text="" FontSize="12" Foreground="Gray" Margin="0,0,0,20" Visibility="Collapsed"/>
+                    <!-- Modern Progress Bar -->
+                    <ProgressBar x:Name="TransferProgressBar"
+                                 IsIndeterminate="True"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="0"
+                                 Height="4"
+                                 Margin="0,0,0,8" />
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
-                    <Button x:Name="CloseProgressButton" Content="Close" Click="CloseProgress_Click" Visibility="Collapsed" IsEnabled="False" />
-                    <Button x:Name="PauseProgressButton" Content="Pause" Click="PauseProgress_Click" Visibility="Collapsed"/>
-                    <Button x:Name="CancelProgressButton" Content="Cancel" Click="CancelProgress_Click" Visibility="Collapsed" Style="{ThemeResource AccentButtonStyle}"/>
+                    <!-- Dedicated MB Readout (Left) + Percentage (Right) -->
+                    <Grid Margin="0,0,0,18">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock x:Name="ProgressDetailsText"
+                                   Grid.Column="0"
+                                   Text=""
+                                   FontSize="12"
+                                   Foreground="{ThemeResource SecondaryTextBrush}"
+                                   Visibility="Collapsed" />
+
+                        <TextBlock x:Name="ProgressPercentText"
+                                   Grid.Column="1"
+                                   Text=""
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource SecondaryTextBrush}"
+                                   Margin="12,0,0,0"
+                                   Visibility="Collapsed" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                        <Button x:Name="CloseProgressButton" Content="Close" Click="CloseProgress_Click" Visibility="Collapsed" IsEnabled="False" />
+                        <Button x:Name="PauseProgressButton" Content="Pause" Click="PauseProgress_Click" Visibility="Collapsed" />
+                        <Button x:Name="CancelProgressButton" Content="Cancel" Click="CancelProgress_Click" Visibility="Collapsed" Style="{ThemeResource AccentButtonStyle}" />
+                    </StackPanel>
                 </StackPanel>
-            </StackPanel>
+            </Border>
         </Grid>
     </Grid>
 </Window>

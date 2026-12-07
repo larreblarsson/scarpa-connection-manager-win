@@ -550,7 +550,7 @@ public sealed partial class MainWindow : Window
 
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var dlg = new Dialogs.PassphraseDialog("Unlock vault", "Enter your master passphrase.",
+            var dlg = new Dialogs.PassphraseDialog("Master passphrase", "Enter your master passphrase.",
                 showRemember: true, rememberChecked: _settings.RememberMaster, defaultPassword: saved)
             {
                 XamlRoot = this.Content.XamlRoot

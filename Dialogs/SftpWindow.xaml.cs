@@ -27,9 +27,9 @@ public sealed class SplitterContainer : Grid
 
 public class FileItem : System.ComponentModel.INotifyPropertyChanged
 {
-    private static readonly SolidColorBrush FolderIconBrush = new(Microsoft.UI.Colors.Gold);
-    private static readonly SolidColorBrush FileIconBrush = new(Microsoft.UI.Colors.LightGray);
-    private static readonly SolidColorBrush HighlightBrush = new(Microsoft.UI.ColorHelper.FromArgb(120, 50, 150, 255));
+    private static readonly SolidColorBrush FolderIconBrush = new(Microsoft.UI.Colors.Gold);
+    private static readonly SolidColorBrush FileIconBrush = new(Microsoft.UI.Colors.SlateGray);
+    private static readonly SolidColorBrush HighlightBrush = new(Microsoft.UI.ColorHelper.FromArgb(120, 50, 150, 255));
     private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
 
     private Microsoft.UI.Xaml.Media.ImageSource? _imageIcon;
@@ -182,6 +182,10 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     private volatile bool _isClosed = false;
     private string _typeToFindBuffer = "";
     private DispatcherTimer _typeToFindTimer;
+    private bool _headerRightClickedLocal = true;
+    private static readonly SolidColorBrush InactivePaneBrush = new(Microsoft.UI.Colors.Transparent);
+    private SolidColorBrush? _activePaneBrush;
+
 
     // --- Window PropertyChanged Event ---
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -392,93 +396,96 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     // --- Directory Loading ---
-    private void LoadLocalDirectory(string path)
-    {
-        try
-        {
-            _localFiles.Clear();
-            _currentLocalPath = path;
-            UpdateBreadcrumbs(LocalPathContainer, path, true);
+    private void LoadLocalDirectory(string path)
+    {
+        try
+        {
+            _awaitingDoubleTap = false;
+            _potentialRenameItem = null;
 
-            if (string.IsNullOrEmpty(path))
-            {
-                foreach (var drive in DriveInfo.GetDrives())
-                {
-                    _localFiles.Add(new FileItem
-                    {
-                        Name = drive.Name.TrimEnd('\\'),
-                        FullPath = drive.Name,
-                        IsDirectory = true,
-                        ShowDate = _showDateCol,
-                        ShowType = _showTypeCol,
-                        ShowSize = _showSizeCol
-                    });
-                }
-                return;
-            }
+            _localFiles.Clear();
+            _currentLocalPath = path;
+            UpdateBreadcrumbs(LocalPathContainer, path, true);
 
-            var dir = new DirectoryInfo(path);
+            if (string.IsNullOrEmpty(path))
+            {
+                foreach (var drive in DriveInfo.GetDrives())
+                {
+                    _localFiles.Add(new FileItem
+                    {
+                        Name = drive.Name.TrimEnd('\\'),
+                        FullPath = drive.Name,
+                        IsDirectory = true,
+                        ShowDate = _showDateCol,
+                        ShowType = _showTypeCol,
+                        ShowSize = _showSizeCol
+                    });
+                }
+                ApplyLocalSort();
+                return;
+            }
 
-            if (dir.Parent != null)
-            {
-                _localFiles.Add(new FileItem
-                {
-                    Name = "..",
-                    FullPath = dir.Parent.FullName,
-                    IsDirectory = true,
-                    ShowDate = _showDateCol,
-                    ShowType = _showTypeCol,
-                    ShowSize = _showSizeCol
-                });
-            }
-            else
-            {
-                _localFiles.Add(new FileItem
-                {
-                    Name = "..",
-                    FullPath = "",
-                    IsDirectory = true,
-                    ShowDate = _showDateCol,
-                    ShowType = _showTypeCol,
-                    ShowSize = _showSizeCol
-                });
-            }
+            var dir = new DirectoryInfo(path);
 
-            foreach (var d in dir.GetDirectories().OrderBy(x => x.Name))
-            {
-                _localFiles.Add(new FileItem
-                {
-                    Name = d.Name,
-                    FullPath = d.FullName,
-                    IsDirectory = true,
-                    LastModified = d.LastWriteTime,
-                    Size = 0,
-                    ShowDate = _showDateCol,
-                    ShowType = _showTypeCol,
-                    ShowSize = _showSizeCol
-                });
-            }
+            if (dir.Parent != null)
+            {
+                _localFiles.Add(new FileItem
+                {
+                    Name = "..",
+                    FullPath = dir.Parent.FullName,
+                    IsDirectory = true,
+                    ShowDate = _showDateCol,
+                    ShowType = _showTypeCol,
+                    ShowSize = _showSizeCol
+                });
+            }
+            else
+            {
+                _localFiles.Add(new FileItem
+                {
+                    Name = "..",
+                    FullPath = "",
+                    IsDirectory = true,
+                    ShowDate = _showDateCol,
+                    ShowType = _showTypeCol,
+                    ShowSize = _showSizeCol
+                });
+            }
 
-            foreach (var f in dir.GetFiles().OrderBy(x => x.Name))
-            {
-                // Extracted into a variable so we can pass it to the icon loader
-                var newLocalItem = new FileItem
-                {
-                    Name = f.Name,
-                    FullPath = f.FullName,
-                    IsDirectory = false,
-                    LastModified = f.LastWriteTime,
-                    Size = f.Length,
-                    ShowDate = _showDateCol,
-                    ShowType = _showTypeCol,
-                    ShowSize = _showSizeCol
-                };
+            foreach (var d in dir.GetDirectories())
+            {
+                _localFiles.Add(new FileItem
+                {
+                    Name = d.Name,
+                    FullPath = d.FullName,
+                    IsDirectory = true,
+                    LastModified = d.LastWriteTime,
+                    Size = 0,
+                    ShowDate = _showDateCol,
+                    ShowType = _showTypeCol,
+                    ShowSize = _showSizeCol
+                });
+            }
 
-                _localFiles.Add(newLocalItem);
+            foreach (var f in dir.GetFiles())
+            {
+                var newLocalItem = new FileItem
+                {
+                    Name = f.Name,
+                    FullPath = f.FullName,
+                    IsDirectory = false,
+                    LastModified = f.LastWriteTime,
+                    Size = f.Length,
+                    ShowDate = _showDateCol,
+                    ShowType = _showTypeCol,
+                    ShowSize = _showSizeCol
+                };
 
-                // Trigger the native icon extraction in the background
+                _localFiles.Add(newLocalItem);
                 _ = LoadFileIconAsync(newLocalItem);
             }
+
+            ApplyLocalSort();
         }
         catch (Exception) { /* Silently ignore */ }
         finally
@@ -500,6 +507,9 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             {
                 if (_isClosed) return;
 
+                _awaitingDoubleTap = false;
+                _potentialRenameItem = null;
+
                 _remoteFiles.Clear();
                 _currentRemotePath = path;
                 UpdateBreadcrumbs(RemotePathContainer, path, false);
@@ -519,7 +529,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                     });
                 }
 
-                foreach (var f in files.Where(x => x.Name != "." && x.Name != "..").OrderByDescending(x => x.IsDirectory).ThenBy(x => x.Name))
+                foreach (var f in files.Where(x => x.Name != "." && x.Name != ".."))
                 {
                     var newRemoteItem = new FileItem
                     {
@@ -540,6 +550,8 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                         _ = LoadFileIconAsync(newRemoteItem);
                     }
                 }
+
+                ApplyRemoteSort();
                 UpdateToolbarButtonsState();
             });
         }
@@ -753,7 +765,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 }
                 else
                 {
-                    UploadRecursive(item.FullPath, $"{targetDir}/{item.Name}");
+                    UploadRecursive(item.FullPath, $"{targetDir}/{item.Name}", token);
                 }
             }
         });
@@ -815,7 +827,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 }
                 else
                 {
-                    DownloadRecursive(item.FullPath, target, item.IsDirectory);
+                    DownloadRecursive(item.FullPath, target, item.IsDirectory, item.Size, token);
                 }
             }
         });
@@ -953,7 +965,41 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             throw new OperationCanceledException("Transfer canceled by user.");
     }
 
-    private void UploadRecursive(string localPath, string remotePath)
+    private Action<ulong> CreateTransferProgressCallback(
+        string verb,
+        string fileName,
+        long fileSize,
+        long bytesCompleted,
+        long totalBytes,
+        CancellationToken token)
+    {
+        DateTime lastUIUpdate = DateTime.MinValue;
+        return (transferredBytes) =>
+        {
+            while (_isPaused)
+            {
+                if (token.IsCancellationRequested) return;
+                System.Threading.Thread.Sleep(100);
+            }
+
+            if (token.IsCancellationRequested) return;
+
+            if ((DateTime.Now - lastUIUpdate).TotalMilliseconds < 100 && transferredBytes < (ulong)fileSize)
+                return;
+            lastUIUpdate = DateTime.Now;
+
+            long currentTransferred = (long)transferredBytes;
+            double percent = totalBytes > 0
+                ? ((bytesCompleted + currentTransferred) / (double)totalBytes) * 100
+                : (fileSize > 0 ? (currentTransferred / (double)fileSize) * 100 : 0);
+
+            double mbTransferred = currentTransferred / 1048576.0;
+            double mbTotal = fileSize / 1048576.0;
+            UpdateProgress(percent, $"{verb} '{fileName}' ({mbTransferred:F1} MB / {mbTotal:F1} MB)");
+        };
+    }
+
+    private void UploadRecursive(string localPath, string remotePath, CancellationToken token = default)
     {
         ThrowIfCancelledOrWaitIfPaused();
 
@@ -963,18 +1009,22 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             foreach (var file in Directory.GetFiles(localPath))
             {
                 ThrowIfCancelledOrWaitIfPaused();
-                _sftpService.Upload(file, $"{remotePath}/{Path.GetFileName(file)}");
+                var fi = new FileInfo(file);
+                var callback = CreateTransferProgressCallback("Uploading", fi.Name, fi.Length, 0, 0, token);
+                _sftpService.Upload(file, $"{remotePath}/{fi.Name}", callback, token);
             }
             foreach (var dir in Directory.GetDirectories(localPath))
-                UploadRecursive(dir, $"{remotePath}/{Path.GetFileName(dir)}");
+                UploadRecursive(dir, $"{remotePath}/{Path.GetFileName(dir)}", token);
         }
         else
         {
-            _sftpService.Upload(localPath, remotePath);
+            var fi = new FileInfo(localPath);
+            var callback = CreateTransferProgressCallback("Uploading", fi.Name, fi.Length, 0, 0, token);
+            _sftpService.Upload(localPath, remotePath, callback, token);
         }
     }
 
-    private void DownloadRecursive(string remotePath, string localPath, bool isDirectory)
+    private void DownloadRecursive(string remotePath, string localPath, bool isDirectory, long fileSize = 0, CancellationToken token = default)
     {
         ThrowIfCancelledOrWaitIfPaused();
 
@@ -986,12 +1036,14 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             {
                 ThrowIfCancelledOrWaitIfPaused();
                 if (item.Name == "." || item.Name == "..") continue;
-                DownloadRecursive(item.FullName, Path.Combine(localPath, item.Name), item.IsDirectory);
+                DownloadRecursive(item.FullName, Path.Combine(localPath, item.Name), item.IsDirectory, item.Length, token);
             }
         }
         else
         {
-            _sftpService.Download(remotePath, localPath);
+            string fileName = Path.GetFileName(localPath);
+            var callback = CreateTransferProgressCallback("Downloading", fileName, fileSize, 0, 0, token);
+            _sftpService.Download(remotePath, localPath, callback, token);
         }
     }
 
@@ -1111,14 +1163,20 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     {
         _isLocalFocused = isLocal;
 
-        var activeBrush = new SolidColorBrush(Microsoft.UI.Colors.DimGray);
-        var inactiveBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        if (_activePaneBrush == null)
+        {
+            var accentColor = Application.Current.Resources.TryGetValue("SystemAccentColor", out var colorObj) && colorObj is Windows.UI.Color c
+                ? c
+                : Microsoft.UI.Colors.DodgerBlue;
+            _activePaneBrush = new SolidColorBrush(accentColor);
+        }
+
         var topOnlyThickness = new Thickness(0, 2, 0, 0);
 
-        LocalFileList.BorderBrush = isLocal ? activeBrush : inactiveBrush;
+        LocalFileList.BorderBrush = isLocal ? _activePaneBrush : InactivePaneBrush;
         LocalFileList.BorderThickness = topOnlyThickness;
 
-        RemoteFileList.BorderBrush = !isLocal ? activeBrush : inactiveBrush;
+        RemoteFileList.BorderBrush = !isLocal ? _activePaneBrush : InactivePaneBrush;
         RemoteFileList.BorderThickness = topOnlyThickness;
 
         UpdateToolbarButtonsState();
@@ -1389,24 +1447,30 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
     private void CancelProgress_Click(object sender, RoutedEventArgs e)
     {
+        _isPaused = false;
         _cancellationTokenSource?.Cancel();
+        PauseProgressButton.IsEnabled = false;
         CancelProgressButton.IsEnabled = false;
         CancelProgressButton.Content = "Cancelling...";
     }
-        
+
     private async Task PerformCancellableTaskAsync(string message, Func<System.Threading.CancellationToken, Task> work)
     {
         ProgressText.Text = message;
+        ProgressFileText.Text = "";
+        ProgressFileText.Visibility = Visibility.Collapsed;
+        ProgressDetailsText.Text = "";
+        ProgressDetailsText.Visibility = Visibility.Collapsed;
+        ProgressPercentText.Text = "";
+        ProgressPercentText.Visibility = Visibility.Collapsed;
 
-        // Reset UI State for the new progress bar
+        // Searches support Cancel only (no Pause or Close)
         TransferProgressBar.IsIndeterminate = true;
         TransferProgressBar.Value = 0;
         _isPaused = false;
 
-        CloseProgressButton.Visibility = Visibility.Visible; 
-        CloseProgressButton.IsEnabled = false;               
-        PauseProgressButton.Content = "Pause";
-        PauseProgressButton.Visibility = Visibility.Visible;
+        CloseProgressButton.Visibility = Visibility.Collapsed;
+        PauseProgressButton.Visibility = Visibility.Collapsed;
         CancelProgressButton.Visibility = Visibility.Visible;
         CancelProgressButton.IsEnabled = true;
         CancelProgressButton.Content = "Cancel";
@@ -1414,7 +1478,17 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         using (_cancellationTokenSource = new System.Threading.CancellationTokenSource())
         {
             var token = _cancellationTokenSource.Token;
-            var workTask = Task.Run(() => work(token), token);
+            var workTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await work(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Caught inside user code so Just My Code does not break on the Task boundary
+                }
+            });
             var delayTask = Task.Delay(500, token);
 
             if (await Task.WhenAny(workTask, delayTask) == delayTask && !_isClosed)
@@ -1428,7 +1502,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
             catch (OperationCanceledException)
             {
-                // Silently swallow the cancel exception so the UI just closes the popup
+                // Silently swallow cancellation
             }
             catch (Exception ex)
             {
@@ -1457,7 +1531,6 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         }
     }
 
-    // --- Add this helper method to update the percentage ---
     public void UpdateProgress(double percentage, string details = "")
     {
         if (_isClosed) return;
@@ -1469,13 +1542,28 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             TransferProgressBar.IsIndeterminate = false;
             TransferProgressBar.Value = percentage;
 
+            ProgressPercentText.Text = $"{percentage:F0}%";
+            ProgressPercentText.Visibility = Visibility.Visible;
             ProgressDetailsText.Visibility = Visibility.Visible;
+
             if (!string.IsNullOrEmpty(details))
             {
-                ProgressDetailsText.Text = details;
+                int parenIdx = details.LastIndexOf(" (");
+                if (parenIdx > 0 && details.EndsWith(")"))
+                {
+                    ProgressFileText.Text = details.Substring(0, parenIdx);
+                    ProgressFileText.Visibility = Visibility.Visible;
+                    ProgressDetailsText.Text = details.Substring(parenIdx + 2, details.Length - parenIdx - 3);
+                }
+                else
+                {
+                    ProgressFileText.Visibility = Visibility.Collapsed;
+                    ProgressDetailsText.Text = details;
+                }
             }
             else
             {
+                ProgressFileText.Visibility = Visibility.Collapsed;
                 ProgressDetailsText.Text = $"{percentage:F0}% Complete";
             }
         });
@@ -1485,29 +1573,24 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     {
         _isPaused = !_isPaused;
         PauseProgressButton.Content = _isPaused ? "Resume" : "Pause";
+        ProgressDetailsText.Visibility = Visibility.Visible;
 
         if (_isPaused)
         {
             TransferProgressBar.IsIndeterminate = false;
             ProgressDetailsText.Text = "Transfer paused...";
-
-            // Enable the Close button when paused
-            CloseProgressButton.IsEnabled = true;
         }
         else
         {
-            // Resume indeterminate animation if we don't have a specific percentage
             if (TransferProgressBar.Value == 0) TransferProgressBar.IsIndeterminate = true;
             ProgressDetailsText.Text = "Transferring...";
-
-            // Gray out the Close button again
-            CloseProgressButton.IsEnabled = false;
         }
     }
 
     private void CloseProgress_Click(object sender, RoutedEventArgs e)
     {
-        // Simply hides the UI overlay
+        _isPaused = false;
+        _cancellationTokenSource?.Cancel();
         ProgressOverlay.Visibility = Visibility.Collapsed;
     }
 
@@ -1516,25 +1599,38 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         if (_isClosed) return;
 
         ProgressText.Text = message;
+        ProgressDetailsText.Text = "";
+        ProgressDetailsText.Visibility = Visibility.Collapsed;
 
         // Reset UI State for the progress bar
         TransferProgressBar.IsIndeterminate = true;
         TransferProgressBar.Value = 0;
         _isPaused = false;
 
-        // Make buttons visible
+        // Transfers support Pause/Resume and Cancel only
+        CloseProgressButton.Visibility = Visibility.Collapsed;
         PauseProgressButton.Content = "Pause";
-        CloseProgressButton.Visibility = Visibility.Visible;
-        CloseProgressButton.IsEnabled = false;
         PauseProgressButton.Visibility = Visibility.Visible;
+        PauseProgressButton.IsEnabled = true;
         CancelProgressButton.Visibility = Visibility.Visible;
         CancelProgressButton.IsEnabled = true;
         CancelProgressButton.Content = "Cancel";
 
         using (_cancellationTokenSource = new System.Threading.CancellationTokenSource())
         {
-            var workTask = Task.Run(work);
-            var delayTask = Task.Delay(500);
+            var token = _cancellationTokenSource.Token;
+            var workTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await work();
+                }
+                catch (OperationCanceledException)
+                {
+                    // Caught inside user code so Just My Code does not break on the Task boundary
+                }
+            });
+            var delayTask = Task.Delay(500, token);
 
             if (await Task.WhenAny(workTask, delayTask) == delayTask && !_isClosed)
             {
@@ -1547,7 +1643,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             }
             catch (OperationCanceledException)
             {
-                // Silently swallow user cancellation and window-close cancellation
+                // Silently swallow cancellation
             }
             catch (Exception ex)
             {
@@ -1555,7 +1651,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 {
                     var dialog = new ContentDialog
                     {
-                        Title = "Transfer Error",
+                        Title = "Error",
                         Content = ex.Message,
                         CloseButtonText = "OK",
                         XamlRoot = this.Content.XamlRoot
@@ -1588,6 +1684,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     private void SftpWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _typeToFindTimer.Stop();
         try { _cancellationTokenSource?.Cancel(); } catch { }
         _sftpService.Dispose();
         _activeJumpTunnel?.Dispose();
@@ -1614,13 +1711,33 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             listView.SelectedItems.Clear();
         }
 
+        bool isConnected = _sftpService.IsConnected;
+        bool canModifyActivePane = isLocal ? !string.IsNullOrEmpty(_currentLocalPath) : isConnected;
+        string activePaneName = isLocal ? "Local" : "Remote";
+
         var validSelected = listView.SelectedItems.OfType<FileItem>()
                                     .Where(x => x.Name != "..")
                                     .ToList();
-        bool canOpen = validSelected.Count == 1;
 
-        ContextOpenButton.IsEnabled = canOpen;
-        ContextOpenButton.Opacity = canOpen ? 1.0 : 0.45;
+        bool hasSelection = validSelected.Count > 0;
+        bool hasFilesSelected = validSelected.Any(x => !x.IsDirectory);
+        bool hasFoldersSelected = validSelected.Any(x => x.IsDirectory);
+
+        ContextCutButton.IsEnabled = canModifyActivePane && hasSelection;
+        ContextCopyButton.IsEnabled = canModifyActivePane && hasSelection;
+        ContextPasteButton.IsEnabled = canModifyActivePane && _clipboardFiles.Count > 0 && _clipboardSource == activePaneName;
+        ContextRenameButton.IsEnabled = canModifyActivePane && validSelected.Count == 1;
+        ContextDeleteButton.IsEnabled = canModifyActivePane && hasSelection;
+
+        ContextOpenButton.IsEnabled = validSelected.Count == 1;
+        ContextNewFolderButton.IsEnabled = canModifyActivePane;
+
+        ContextDownloadButton.IsEnabled = !isLocal && isConnected && hasSelection;
+        ContextUploadButton.IsEnabled = isLocal && isConnected && !string.IsNullOrEmpty(_currentLocalPath) && hasSelection;
+        ContextResumeButton.IsEnabled = isConnected && hasFilesSelected;
+
+        ContextSearchButton.IsEnabled = isLocal || isConnected;
+        ContextCalculateSizeButton.IsEnabled = canModifyActivePane && hasFoldersSelected;
 
         var showOptions = new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
         {
@@ -2003,20 +2120,35 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
 
             // If it's a remote file, we must download it to the Windows Temp folder first
             if (!isLocal)
-            {
-                string tempDir = Path.Combine(Path.GetTempPath(), "ScarpaSFTP");
-                Directory.CreateDirectory(tempDir);
-                pathToOpen = Path.Combine(tempDir, file.Name);
+            {
+                string tempDir = Path.Combine(Path.GetTempPath(), "ScarpaSFTP");
+                Directory.CreateDirectory(tempDir);
+                pathToOpen = Path.Combine(tempDir, file.Name);
 
-                bool success = true;
-                await PerformTransferAsync($"Downloading {file.Name} to open...", () =>
-                {
-                    try { _sftpService.Download(file.FullPath, pathToOpen); }
-                    catch { success = false; throw; } // PerformTransferAsync will handle the UI error
-                });
+                bool success = true;
+                await PerformTransferAsync($"Downloading {file.Name} to open...", () =>
+                {
+                    var token = _cancellationTokenSource?.Token ?? CancellationToken.None;
+                    var callback = CreateTransferProgressCallback("Downloading", file.Name, file.Size, 0, file.Size, token);
+                    try
+                    {
+                        _sftpService.Download(file.FullPath, pathToOpen, callback, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        success = false;
+                        try { if (File.Exists(pathToOpen)) File.Delete(pathToOpen); } catch { }
+                        throw;
+                    }
+                    catch
+                    {
+                        success = false;
+                        throw;
+                    }
+                });
 
-                if (!success || !File.Exists(pathToOpen)) return;
-            }
+                if (!success || _isClosed || !File.Exists(pathToOpen)) return;
+            }
 
             // UseShellExecute = true tells Windows to look up the default associated application
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
@@ -2169,18 +2301,20 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 if (!_sftpService.IsConnected) return;
                 await PerformTransferAsync($"Uploading {_draggedFiles.Count} item(s)...", async () =>
                 {
+                    var token = _cancellationTokenSource?.Token ?? CancellationToken.None;
                     string listPath = string.IsNullOrEmpty(finalDest) ? "/" : finalDest;
                     var existingRemote = _sftpService.List(listPath).ToList();
 
                     foreach (var file in _draggedFiles)
                     {
+                        if (token.IsCancellationRequested) break;
                         var conflict = existingRemote.FirstOrDefault(x => x.Name == file.Name);
                         if (conflict != null)
                         {
                             if (!await ConfirmOverwriteAsync(file.Name)) continue;
                             _sftpService.Delete($"{finalDest}/{file.Name}", conflict.IsDirectory);
                         }
-                        UploadRecursive(file.FullPath, $"{finalDest}/{file.Name}");
+                        UploadRecursive(file.FullPath, $"{finalDest}/{file.Name}", token);
                     }
                 });
                 if (!_isClosed) LoadRemoteDirectory(_currentRemotePath);
@@ -2190,8 +2324,10 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                 if (string.IsNullOrEmpty(finalDest)) return;
                 await PerformTransferAsync($"Downloading {_draggedFiles.Count} item(s)...", async () =>
                 {
+                    var token = _cancellationTokenSource?.Token ?? CancellationToken.None;
                     foreach (var file in _draggedFiles)
                     {
+                        if (token.IsCancellationRequested) break;
                         string target = Path.Combine(finalDest, file.Name);
                         if (File.Exists(target) || Directory.Exists(target))
                         {
@@ -2199,7 +2335,7 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
                             if (Directory.Exists(target)) Directory.Delete(target, true);
                             else File.Delete(target);
                         }
-                        DownloadRecursive(file.FullPath, target, file.IsDirectory);
+                        DownloadRecursive(file.FullPath, target, file.IsDirectory, file.Size, token);
                     }
                 });
                 if (!_isClosed) LoadLocalDirectory(_currentLocalPath);
@@ -2286,87 +2422,112 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     private void UpdateBreadcrumbs(StackPanel container, string path, bool isLocal)
-    {
-        container.Children.Clear();
-        double breadcrumbFontSize = 16.0;
+    {
+        container.Children.Clear();
+        double breadcrumbFontSize = 16.0;
 
-        if (isLocal && string.IsNullOrEmpty(path))
-        {
-            var pcBtn = new HyperlinkButton
-            {
-                Content = "This PC",
-                Padding = new Thickness(4, 2, 4, 2),
-                MinHeight = 0,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
-                FontSize = breadcrumbFontSize,
-                Tag = ""
-            };
-            ConfigureBreadcrumbButton(pcBtn, "", isLocal);
-            container.Children.Add(pcBtn);
-            return;
-        }
+        if (isLocal && string.IsNullOrEmpty(path))
+        {
+            var pcBtn = new HyperlinkButton
+            {
+                Content = "This PC",
+                Padding = new Thickness(4, 2, 4, 2),
+                MinHeight = 0,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+                FontSize = breadcrumbFontSize,
+                Tag = ""
+            };
+            ConfigureBreadcrumbButton(pcBtn, "", isLocal);
+            container.Children.Add(pcBtn);
+            return;
+        }
 
-        if (string.IsNullOrEmpty(path)) return;
+        if (string.IsNullOrEmpty(path)) return;
 
-        char separator = isLocal ? '\\' : '/';
-        string[] parts = path.Split(separator, StringSplitOptions.RemoveEmptyEntries);
+        char separator = isLocal ? '\\' : '/';
+        string[] parts = path.Split(separator, StringSplitOptions.RemoveEmptyEntries);
 
-        string currentPath = "";
-        if (isLocal && path.StartsWith("\\\\")) currentPath = "\\\\";
-        if (!isLocal && path.StartsWith("/")) currentPath = "/";
+        string currentPath = "";
+        if (isLocal && path.StartsWith("\\\\")) currentPath = "\\\\";
+        if (!isLocal && path.StartsWith("/"))
+        {
+            currentPath = "/";
+            var rootBtn = new HyperlinkButton
+            {
+                Content = "/",
+                Padding = new Thickness(4, 2, 4, 2),
+                MinHeight = 0,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+                FontSize = breadcrumbFontSize,
+                Tag = "/"
+            };
+            ConfigureBreadcrumbButton(rootBtn, "/", isLocal);
+            container.Children.Add(rootBtn);
 
-        if (parts.Length == 0)
-        {
-            var rootBtn = new HyperlinkButton
-            {
-                Content = "\\",
-                Padding = new Thickness(4, 2, 4, 2),
-                MinHeight = 0,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
-                FontSize = breadcrumbFontSize,
-                Tag = isLocal ? "C:\\" : "/"
-            };
-            ConfigureBreadcrumbButton(rootBtn, rootBtn.Tag?.ToString() ?? "", isLocal);
-            container.Children.Add(rootBtn);
-            return;
-        }
+            if (parts.Length == 0) return;
 
-        for (int i = 0; i < parts.Length; i++)
-        {
-            currentPath += parts[i];
+            container.Children.Add(new TextBlock
+            {
+                Text = "/",
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0),
+                FontSize = breadcrumbFontSize
+            });
+        }
 
-            string targetPath = currentPath;
-            if (isLocal && targetPath.EndsWith(":")) targetPath += "\\";
+        if (parts.Length == 0)
+        {
+            var rootBtn = new HyperlinkButton
+            {
+                Content = "\\",
+                Padding = new Thickness(4, 2, 4, 2),
+                MinHeight = 0,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+                FontSize = breadcrumbFontSize,
+                Tag = isLocal ? "C:\\" : "/"
+            };
+            ConfigureBreadcrumbButton(rootBtn, rootBtn.Tag?.ToString() ?? "", isLocal);
+            container.Children.Add(rootBtn);
+            return;
+        }
 
-            var btn = new HyperlinkButton
-            {
-                Content = parts[i],
-                Padding = new Thickness(4, 2, 4, 2),
-                MinHeight = 0,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
-                FontSize = breadcrumbFontSize,
-                Tag = targetPath
-            };
+        for (int i = 0; i < parts.Length; i++)
+        {
+            currentPath += parts[i];
 
-            ConfigureBreadcrumbButton(btn, targetPath, isLocal);
-            container.Children.Add(btn);
+            string targetPath = currentPath;
+            if (isLocal && targetPath.EndsWith(":")) targetPath += "\\";
 
-            if (i < parts.Length - 1)
-            {
-                container.Children.Add(new TextBlock
-                {
-                    Text = "\\",
-                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0),
-                    FontSize = breadcrumbFontSize
-                });
-                currentPath += separator.ToString();
-            }
-        }
-    }
+            var btn = new HyperlinkButton
+            {
+                Content = parts[i],
+                Padding = new Thickness(4, 2, 4, 2),
+                MinHeight = 0,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+                FontSize = breadcrumbFontSize,
+                Tag = targetPath
+            };
 
-    private void ConfigureBreadcrumbButton(HyperlinkButton btn, string targetPath, bool isLocal)
+            ConfigureBreadcrumbButton(btn, targetPath, isLocal);
+            container.Children.Add(btn);
+
+            if (i < parts.Length - 1)
+            {
+                container.Children.Add(new TextBlock
+                {
+                    Text = separator.ToString(),
+                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0),
+                    FontSize = breadcrumbFontSize
+                });
+                currentPath += separator.ToString();
+            }
+        }
+    }
+
+    private void ConfigureBreadcrumbButton(HyperlinkButton btn, string targetPath, bool isLocal)
     {
         btn.Click += (s, e) =>
         {
@@ -2409,16 +2570,47 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
             await ExecuteDropTransferAsync(_dragSource, dropTarget, finalDest);
         };
     }
+        
+    private void Header_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement element)
+        {
+            _headerRightClickedLocal = ReferenceEquals(element, LocalHeaderDate.Parent);
+            HeaderContextMenu.ShowAt(element, e.GetPosition(element));
+        }
+    }
 
-    private void Header_RightTapped(object sender, RightTappedRoutedEventArgs e)
-    {
-        if (sender is FrameworkElement element)
-        {
-            HeaderContextMenu.ShowAt(element, e.GetPosition(element));
-        }
-    }
+    private void SizeAllColumnsToFit_Click(object sender, RoutedEventArgs e)
+    {
+        var items = _headerRightClickedLocal ? _localFiles : _remoteFiles;
 
-    private void ToggleColumn_Click(object sender, RoutedEventArgs e)
+        double maxName = items.Any() ? items.Max(x => x.Name.Length) : 0;
+        double maxDate = items.Any() ? items.Max(x => x.FormattedDate.Length) : 0;
+        double maxType = items.Any() ? items.Max(x => x.Type.Length) : 0;
+        double maxSize = items.Any() ? items.Max(x => x.FormattedSize.Length) : 0;
+
+        double nameWidth = Math.Clamp((maxName * 8.0) + 56, 120, 420);
+        double dateWidth = Math.Max(115, (maxDate * 7.5) + 24);
+        double typeWidth = Math.Max(80, (maxType * 7.5) + 24);
+        double sizeWidth = Math.Max(75, (maxSize * 7.5) + 24);
+
+        if (_headerRightClickedLocal)
+        {
+            LocalNameColWidth = nameWidth;
+            LocalDateColWidth = dateWidth;
+            LocalTypeColWidth = typeWidth;
+            LocalSizeColWidth = sizeWidth;
+        }
+        else
+        {
+            RemoteNameColWidth = nameWidth;
+            RemoteDateColWidth = dateWidth;
+            RemoteTypeColWidth = typeWidth;
+            RemoteSizeColWidth = sizeWidth;
+        }
+    }
+
+    private void ToggleColumn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is ToggleMenuFlyoutItem item)
         {
@@ -2494,54 +2686,52 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     }
 
     // --- Remote Address Bar Logic ---
-
     private void RemoteAddressBar_Tapped(object sender, TappedRoutedEventArgs e)
-    {
-        RemotePathContainer.Visibility = Visibility.Collapsed;
-        RemotePathInput.Visibility = Visibility.Visible;
+    {
+        RemotePathContainer.Visibility = Visibility.Collapsed;
+        RemotePathInput.Visibility = Visibility.Visible;
 
-        string editPath = _currentRemotePath.Replace('/', '\\');
-        if (editPath.StartsWith("\\") && editPath.Length >= 3 && editPath[2] == ':')
-            editPath = editPath.Substring(1);
+        RemotePathInput.Text = _currentRemotePath;
+        RemotePathInput.Focus(FocusState.Programmatic);
+        RemotePathInput.SelectAll();
+    }
 
-        RemotePathInput.Text = editPath;
-        RemotePathInput.Focus(FocusState.Programmatic);
-        RemotePathInput.SelectAll();
-    }
+    private void RemotePathInput_LostFocus(object sender, RoutedEventArgs e)
+    {
+        RemotePathInput.Visibility = Visibility.Collapsed;
+        RemotePathContainer.Visibility = Visibility.Visible;
+    }
 
-    private void RemotePathInput_LostFocus(object sender, RoutedEventArgs e)
-    {
-        RemotePathInput.Visibility = Visibility.Collapsed;
-        RemotePathContainer.Visibility = Visibility.Visible;
-    }
+    private void RemotePathInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            string newPath = RemotePathInput.Text.Trim();
 
-    private void RemotePathInput_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            e.Handled = true;
-            string newPath = RemotePathInput.Text.Trim();
+            RemotePathInput.Visibility = Visibility.Collapsed;
+            RemotePathContainer.Visibility = Visibility.Visible;
 
-            RemotePathInput.Visibility = Visibility.Collapsed;
-            RemotePathContainer.Visibility = Visibility.Visible;
+            if (!string.IsNullOrWhiteSpace(newPath))
+            {
+                newPath = newPath.Replace('\\', '/');
+                if (!newPath.StartsWith("/"))
+                    newPath = "/" + newPath;
+                if (newPath.Length > 1)
+                    newPath = newPath.TrimEnd('/');
 
-            if (!string.IsNullOrWhiteSpace(newPath))
-            {
-                newPath = newPath.Replace('\\', '/');
-                if (newPath.Length >= 2 && char.IsLetter(newPath[0]) && newPath[1] == ':')
-                    newPath = "/" + newPath;
+                if (newPath != _currentRemotePath) Task.Run(() => LoadRemoteDirectory(newPath));
+            }
+        }
+        else if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            e.Handled = true;
+            RemotePathInput.Visibility = Visibility.Collapsed;
+            RemotePathContainer.Visibility = Visibility.Visible;
+        }
+    }
 
-                if (newPath != _currentRemotePath) Task.Run(() => LoadRemoteDirectory(newPath));
-            }
-        }
-        else if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            e.Handled = true;
-            RemotePathInput.Visibility = Visibility.Collapsed;
-            RemotePathContainer.Visibility = Visibility.Visible;
-        }
-    }
-    private async void ContextCalculateSize_Click(object sender, RoutedEventArgs e)
+    private async void ContextCalculateSize_Click(object sender, RoutedEventArgs e)
     {
         FileContextMenu.Hide();
         var activeList = _isLocalFocused ? LocalFileList : RemoteFileList;
@@ -2611,41 +2801,51 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
         FileContextMenu.Hide();
         Resume_Click(sender, e);
     }
-    
-    // --- Search Logic ---
-    private async void Search_Click(object sender, RoutedEventArgs e)
-    {
-        if (this.Content?.XamlRoot == null) return;
 
-        var inputBox = new TextBox { Width = 300 };
-        var recursiveCheck = new CheckBox { Content = "Search subfolders recursively", IsChecked = false, Margin = new Thickness(0, 10, 0, 0) };
+    // --- Search Logic ---
+    private async void Search_Click(object sender, RoutedEventArgs e)
+    {
+        if (this.Content?.XamlRoot == null) return;
 
-        var dialog = new ContentDialog
-        {
-            Title = _isLocalFocused ? "Search Local Files" : "Search Remote Files",
-            Content = new StackPanel { Children = { inputBox, recursiveCheck } },
-            PrimaryButtonText = "Search",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = this.Content.XamlRoot
-        };
+        var inputBox = new TextBox
+        {
+            Width = 320,
+            PlaceholderText = "File or folder name (e.g. *.log)"
+        };
+        var recursiveCheck = new CheckBox
+        {
+            Content = "Search subfolders recursively",
+            IsChecked = false,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-        {
-            string query = inputBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(query)) return;
+        var dialog = new ContentDialog
+        {
+            Title = _isLocalFocused ? "Search Local Files" : "Search Remote Files",
+            Content = new StackPanel { Children = { inputBox, recursiveCheck } },
+            PrimaryButtonText = "Search",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = (this.Content as FrameworkElement)?.RequestedTheme ?? ElementTheme.Default,
+            XamlRoot = this.Content.XamlRoot
+        };
 
-            bool recursive = recursiveCheck.IsChecked ?? false;
+        dialog.Opened += (_, _) => inputBox.Focus(FocusState.Programmatic);
 
-            // Remember where this search was executed so the Context Menu knows how to handle the files
-            _isSearchLocal = _isLocalFocused;
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            string query = inputBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(query)) return;
 
-            if (_isSearchLocal) await PerformLocalSearchAsync(query, recursive);
-            else await PerformRemoteSearchAsync(query, recursive);
-        }
-    }
+            bool recursive = recursiveCheck.IsChecked ?? false;
+            _isSearchLocal = _isLocalFocused;
 
-    private async Task PerformLocalSearchAsync(string query, bool recursive)
+            if (_isSearchLocal) await PerformLocalSearchAsync(query, recursive);
+            else await PerformRemoteSearchAsync(query, recursive);
+        }
+    }
+
+    private async Task PerformLocalSearchAsync(string query, bool recursive)
     {
         if (string.IsNullOrWhiteSpace(_currentLocalPath)) return;
         string searchPattern = query.Contains("*") || query.Contains("?") ? query : $"*{query}*";
@@ -2912,7 +3112,12 @@ public sealed partial class SftpWindow : Window, System.ComponentModel.INotifyPr
     private void HeaderColumn_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is Grid grid)
-            grid.Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 220, 235, 250));
+        {
+            bool isDark = grid.ActualTheme == ElementTheme.Dark;
+            grid.Background = new SolidColorBrush(isDark
+                ? Microsoft.UI.ColorHelper.FromArgb(255, 45, 55, 68)
+                : Microsoft.UI.ColorHelper.FromArgb(255, 220, 235, 250));
+        }
     }
 
     private void HeaderColumn_PointerExited(object sender, PointerRoutedEventArgs e)

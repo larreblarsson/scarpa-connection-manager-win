@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
 using ScarpaConnectionManager.Models;
 using System;
 using System.Collections.Generic;
@@ -27,235 +28,255 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     public ObservableCollection<PortForwardRule> PortForwardRules { get; set; } = new();
     private readonly ObservableCollection<JumpHost> _jumpHosts = new();
 
-    public ServerDialog(ServerConfig? existingConfig, IEnumerable<string> folders, string? defaultFolder = null)
-    {
-        this.InitializeComponent();
-        this.Title = existingConfig == null ? "Add Server" : $"Edit {existingConfig.Name}";
-        this.SystemBackdrop = new MicaBackdrop();
-
-        // Center the window on the active monitor and clamp to its work area
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-        var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
-
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets\\scarpa_icon.ico");
-        if (File.Exists(iconPath))
+        public ServerDialog(ServerConfig? existingConfig, IEnumerable<string> folders, string? defaultFolder = null)
         {
-            appWindow.SetIcon(iconPath);
-        }
+            this.InitializeComponent();
+            this.Title = existingConfig == null ? "Add Server" : $"Edit {existingConfig.Name}";
+            this.SystemBackdrop = new MicaBackdrop();
 
-        int desiredWidth = 850;
-        int desiredHeight = 920;
+            // Center the window on the active monitor and clamp to its work area
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+            var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
 
-        var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(windowId, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest);
-        if (displayArea != null)
-        {
-            var workArea = displayArea.WorkArea;
-            int windowWidth = Math.Min(desiredWidth, Math.Max(640, workArea.Width - 40));
-            int windowHeight = Math.Min(desiredHeight, Math.Max(540, workArea.Height - 40));
-            int x = workArea.X + Math.Max(0, (workArea.Width - windowWidth) / 2);
-            int y = workArea.Y + Math.Max(0, (workArea.Height - windowHeight) / 2);
-            appWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, windowWidth, windowHeight));
-        }
-        else
-        {
-            appWindow.Resize(new Windows.Graphics.SizeInt32(desiredWidth, desiredHeight));
-        }
+            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets\\scarpa_icon.ico");
+            if (File.Exists(iconPath))
+            {
+                appWindow.SetIcon(iconPath);
+            }
 
-        NavView.SelectedItem = NavView.MenuItems[0];
-        foreach (var f in folders.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            FolderBox.Items.Add(f);
-        }
+            int desiredWidth = 850;
+            int desiredHeight = 920;
 
-        TermFontBox.ItemsSource = GetSystemFontFamilies();
-
-        if (existingConfig != null)
-        {
-            Config = existingConfig.Clone();
-
-            // General
-            NameBox.Text = Config.Name ?? "";
-            HostBox.Text = Config.Host ?? "";
-            PortBox.Text = (Config.Port > 0 ? Config.Port : 22).ToString();
-
-            if (!string.IsNullOrEmpty(Config.Folder) && FolderBox.Items.Contains(Config.Folder))
-                FolderBox.SelectedItem = Config.Folder;
+            var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(windowId, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest);
+            if (displayArea != null)
+            {
+                var workArea = displayArea.WorkArea;
+                int windowWidth = Math.Min(desiredWidth, Math.Max(640, workArea.Width - 40));
+                int windowHeight = Math.Min(desiredHeight, Math.Max(540, workArea.Height - 40));
+                int x = workArea.X + Math.Max(0, (workArea.Width - windowWidth) / 2);
+                int y = workArea.Y + Math.Max(0, (workArea.Height - windowHeight) / 2);
+                appWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, windowWidth, windowHeight));
+            }
             else
-                FolderBox.Text = Config.Folder ?? "";
-
-            UserBox.Text = Config.User ?? "";
-            PassBox.Password = Config.Password.ToPlainString();
-            KeyFileBox.Text = Config.KeyFile ?? "";
-
-            foreach (ComboBoxItem item in AuthMethodBox.Items)
             {
-                if (item != null && item.Content?.ToString() == Config.AuthMethod)
-                {
-                    AuthMethodBox.SelectedItem = item;
-                    break;
-                }
+                appWindow.Resize(new Windows.Graphics.SizeInt32(desiredWidth, desiredHeight));
             }
-            if (AuthMethodBox.SelectedItem == null) AuthMethodBox.SelectedIndex = 0;
 
-            // Login Actions
-            LoginActions.Clear();
-            if (Config.LoginActions != null)
+            NavView.SelectedItem = NavView.MenuItems[0];
+            foreach (var f in folders.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                foreach (var action in Config.LoginActions)
-                    LoginActions.Add(new LoginActionStep { Expect = action.Expect, Send = action.Send, Timeout = action.Timeout });
+                FolderBox.Items.Add(f);
             }
-            LoginActionList.ItemsSource = LoginActions;
 
-            // Port Forwarding
-            PortForwardRules.Clear();
-            if (Config.PortForwardRules != null)
+            TermFontBox.ItemsSource = GetSystemFontFamilies();
+
+            if (existingConfig != null)
             {
-                foreach (var rule in Config.PortForwardRules)
+                Config = existingConfig.Clone();
+
+                // General
+                NameBox.Text = Config.Name ?? "";
+                HostBox.Text = Config.Host ?? "";
+                PortBox.Text = (Config.Port > 0 ? Config.Port : 22).ToString();
+
+                if (!string.IsNullOrEmpty(Config.Folder) && FolderBox.Items.Contains(Config.Folder))
+                    FolderBox.SelectedItem = Config.Folder;
+                else
+                    FolderBox.Text = Config.Folder ?? "";
+
+                UserBox.Text = Config.User ?? "";
+                PassBox.Password = Config.Password.ToPlainString();
+                KeyFileBox.Text = Config.KeyFile ?? "";
+
+                foreach (ComboBoxItem item in AuthMethodBox.Items)
                 {
-                    PortForwardRules.Add(new PortForwardRule
+                    if (item != null && item.Content?.ToString() == Config.AuthMethod)
                     {
-                        Name = rule.Name,
-                        Type = rule.Type,
-                        SourcePort = rule.SourcePort,
-                        DestinationHost = rule.DestinationHost,
-                        DestinationPort = rule.DestinationPort
-                    });
+                        AuthMethodBox.SelectedItem = item;
+                        break;
+                    }
                 }
-            }
-            PortForwardList.ItemsSource = PortForwardRules;
+                if (AuthMethodBox.SelectedItem == null) AuthMethodBox.SelectedIndex = 0;
 
-            // Terminal - Logging
-            EnableLoggingSwitch.IsOn = Config.LoggingEnabled;
-            LogPathTextBox.Text = Config.LogPath ?? "";
-            if (Config.LogMode == "overwrite") OverwriteRadio.IsChecked = true;
-            else AppendRadio.IsChecked = true;
-
-            AppendDataCheck.IsChecked = Config.AppendDataToLog;
-            LogConnectBox.Text = Config.LogConnectString ?? "";
-            LogDisconnectBox.Text = Config.LogDisconnectString ?? "";
-            LogEachLineBox.Text = Config.LogEachLineString ?? "";
-
-            // Terminal - Anti-idle
-            AntiIdleStringBox.Text = Config.AntiIdleString ?? "";
-            AntiIdleIntervalBox.Value = Config.AntiIdleInterval > 0 ? Config.AntiIdleInterval : 10;
-            AntiIdleCheck.IsChecked = Config.AntiIdleEnabled && !Config.AntiIdleNoOp;
-            AntiIdleNoOpCheck.IsChecked = Config.AntiIdleEnabled && Config.AntiIdleNoOp;
-            AntiIdleOption_Changed(this, new RoutedEventArgs());
-
-            // Terminal - Startup Command
-            StartupCmdCheck.IsChecked = Config.StartupCmdEnabled;
-            StartupCmdPathBox.Text = Config.StartupCmdPath ?? "";
-
-            // Appearance
-            string fontStr = Config.TermFont ?? "Consolas 16";
-            int lastSpace = fontStr.LastIndexOf(' ');
-            string fontName = lastSpace > 0 ? fontStr[..lastSpace].Trim() : fontStr;
-            double fontSize = 16;
-
-            if (lastSpace > 0 &&
-                double.TryParse(fontStr[(lastSpace + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedSize) &&
-                parsedSize >= 6 && parsedSize <= 144)
-            {
-                fontSize = parsedSize;
-            }
-
-            SetComboValue(TermFontBox, fontName);
-            SetComboValue(TermFontSizeBox, fontSize.ToString(CultureInfo.InvariantCulture));
-
-            TermFgBox.Text = Config.TermForeground ?? "#000000";
-            TermBgBox.Text = Config.TermBackground ?? "#FFFFDD";
-            TermScrollbackBox.Value = Config.TermScrollback > 0 ? Config.TermScrollback : 10000;
-
-            SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
-
-            string targetPalette = Config.TermPalette ?? "None";
-            foreach (ComboBoxItem item in PaletteBox.Items)
-            {
-                if (item.Content?.ToString() == targetPalette)
+                // Login Actions
+                LoginActions.Clear();
+                if (Config.LoginActions != null)
                 {
-                    PaletteBox.SelectedItem = item;
-                    break;
+                    foreach (var action in Config.LoginActions)
+                        LoginActions.Add(new LoginActionStep { Expect = action.Expect, Send = action.Send, Timeout = action.Timeout });
                 }
-            }
+                LoginActionList.ItemsSource = LoginActions;
 
-            // RDP
-            RdpEnabledSwitch.IsOn = Config.RdpEnabled;
-            RdpPortBox.Text = (Config.RdpPort > 0 ? Config.RdpPort : 3389).ToString();
-
-            foreach (ComboBoxItem item in RdpResBox.Items)
-            {
-                if (item != null && item.Content?.ToString() == Config.RdpResolution)
+                // Port Forwarding
+                PortForwardRules.Clear();
+                if (Config.PortForwardRules != null)
                 {
-                    RdpResBox.SelectedItem = item;
-                    break;
+                    foreach (var rule in Config.PortForwardRules)
+                    {
+                        PortForwardRules.Add(new PortForwardRule
+                        {
+                            Name = rule.Name,
+                            Type = rule.Type,
+                            SourcePort = rule.SourcePort,
+                            DestinationHost = rule.DestinationHost,
+                            DestinationPort = rule.DestinationPort
+                        });
+                    }
                 }
+                PortForwardList.ItemsSource = PortForwardRules;
+
+                // Terminal - Logging
+                EnableLoggingSwitch.IsOn = Config.LoggingEnabled;
+                LogPathTextBox.Text = Config.LogPath ?? "";
+                if (Config.LogMode == "overwrite") OverwriteRadio.IsChecked = true;
+                else AppendRadio.IsChecked = true;
+
+                AppendDataCheck.IsChecked = Config.AppendDataToLog;
+                LogConnectBox.Text = Config.LogConnectString ?? "";
+                LogDisconnectBox.Text = Config.LogDisconnectString ?? "";
+                LogEachLineBox.Text = Config.LogEachLineString ?? "";
+
+                // Terminal - Anti-idle
+                AntiIdleStringBox.Text = Config.AntiIdleString ?? "";
+                AntiIdleIntervalBox.Value = Config.AntiIdleInterval > 0 ? Config.AntiIdleInterval : 10;
+                AntiIdleCheck.IsChecked = Config.AntiIdleEnabled && !Config.AntiIdleNoOp;
+                AntiIdleNoOpCheck.IsChecked = Config.AntiIdleEnabled && Config.AntiIdleNoOp;
+                AntiIdleOption_Changed(this, new RoutedEventArgs());
+
+                // Terminal - Startup Command
+                StartupCmdCheck.IsChecked = Config.StartupCmdEnabled;
+                StartupCmdPathBox.Text = Config.StartupCmdPath ?? "";
+
+                // Appearance
+                string fontStr = Config.TermFont ?? "Consolas 16";
+                int lastSpace = fontStr.LastIndexOf(' ');
+                string fontName = lastSpace > 0 ? fontStr[..lastSpace].Trim() : fontStr;
+                double fontSize = 16;
+
+                if (lastSpace > 0 &&
+                    double.TryParse(fontStr[(lastSpace + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedSize) &&
+                    parsedSize >= 6 && parsedSize <= 144)
+                {
+                    fontSize = parsedSize;
+                }
+
+                SetComboValue(TermFontBox, fontName);
+                SetComboValue(TermFontSizeBox, fontSize.ToString(CultureInfo.InvariantCulture));
+
+                TermFgBox.Text = Config.TermForeground ?? "#000000";
+                TermBgBox.Text = Config.TermBackground ?? "#FFFFDD";
+                TermScrollbackBox.Value = Config.TermScrollback > 0 ? Config.TermScrollback : 10000;
+
+                SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
+                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
+                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
+
+                string targetPalette = Config.TermPalette ?? "None";
+
+                foreach (ComboBoxItem item in PaletteBox.Items)
+                {
+                    if (item.Content?.ToString() == targetPalette)
+                    {
+                        PaletteBox.SelectedItem = item;
+                        break;
+                    }
+                }
+
+                // RDP
+                RdpEnabledSwitch.IsOn = Config.RdpEnabled;
+                RdpPortBox.Text = (Config.RdpPort > 0 ? Config.RdpPort : 3389).ToString();
+
+                foreach (ComboBoxItem item in RdpResBox.Items)
+                {
+                    if (item != null && item.Content?.ToString() == Config.RdpResolution)
+                    {
+                        RdpResBox.SelectedItem = item;
+                        break;
+                    }
+                }
+                if (RdpResBox.SelectedItem == null) RdpResBox.SelectedIndex = 0;
+
+                RdpAudioCheck.IsChecked = Config.RdpAudio;
+                RdpClipboardCheck.IsChecked = Config.RdpClipboard;
+                RdpCertCheck.IsChecked = Config.RdpIgnoreCert;
+                RdpDriveCheck.IsChecked = Config.RdpRedirectDrive;
+                RdpDrivePathBox.Text = Config.RdpDrivePath ?? "";
             }
-            if (RdpResBox.SelectedItem == null) RdpResBox.SelectedIndex = 0;
-
-            RdpAudioCheck.IsChecked = Config.RdpAudio;
-            RdpClipboardCheck.IsChecked = Config.RdpClipboard;
-            RdpCertCheck.IsChecked = Config.RdpIgnoreCert;
-            RdpDriveCheck.IsChecked = Config.RdpRedirectDrive;
-            RdpDrivePathBox.Text = Config.RdpDrivePath ?? "";
-        }
-        else
-        {
-            Config = new ServerConfig();
-
-            if (!string.IsNullOrEmpty(defaultFolder) && FolderBox.Items.Contains(defaultFolder))
-                FolderBox.SelectedItem = defaultFolder;
             else
-                FolderBox.Text = defaultFolder ?? "";
-
-            AuthMethodBox.SelectedIndex = 0;
-            AppendRadio.IsChecked = true;
-            AntiIdleCheck.IsChecked = false;
-            AntiIdleStringBox.Text = "\\n";
-            AntiIdleIntervalBox.Value = 60;
-            AntiIdleNoOpCheck.IsChecked = false;
-            AntiIdleOption_Changed(this, new RoutedEventArgs());
-
-            StartupCmdCheck.IsChecked = false;
-
-            LoginActionList.ItemsSource = LoginActions;
-            PortForwardList.ItemsSource = PortForwardRules;
-
-            // Appearance
-            string targetPalette = "None";
-            foreach (ComboBoxItem item in PaletteBox.Items)
             {
-                if (item != null && item.Content?.ToString() == targetPalette)
+                Config = new ServerConfig();
+
+                if (!string.IsNullOrEmpty(defaultFolder) && FolderBox.Items.Contains(defaultFolder))
+                    FolderBox.SelectedItem = defaultFolder;
+                else
+                    FolderBox.Text = defaultFolder ?? "";
+
+                AuthMethodBox.SelectedIndex = 0;
+                AppendRadio.IsChecked = true;
+                AntiIdleCheck.IsChecked = false;
+                AntiIdleStringBox.Text = "\\n";
+                AntiIdleIntervalBox.Value = 60;
+                AntiIdleNoOpCheck.IsChecked = false;
+                AntiIdleOption_Changed(this, new RoutedEventArgs());
+
+                StartupCmdCheck.IsChecked = false;
+
+                LoginActionList.ItemsSource = LoginActions;
+                PortForwardList.ItemsSource = PortForwardRules;
+
+                // Appearance
+                string targetPalette = "None";
+                foreach (ComboBoxItem item in PaletteBox.Items)
                 {
-                    PaletteBox.SelectedItem = item;
-                    break;
+                    if (item != null && item.Content?.ToString() == targetPalette)
+                    {
+                        PaletteBox.SelectedItem = item;
+                        break;
+                    }
                 }
+                if (PaletteBox.SelectedItem == null) PaletteBox.SelectedIndex = 0;
+
+                SetComboValue(TermFontBox, "Cascadia Mono");
+                SetComboValue(TermFontSizeBox, "16");
+
+                TermFgBox.Text = "#D0D0D0";
+                TermBgBox.Text = "#101010";
+                TermScrollbackBox.Value = 10000;
+
+                SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
+                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
+                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
+
+                RdpResBox.SelectedIndex = 0;
+                RdpAudioCheck.IsChecked = true;
+                RdpClipboardCheck.IsChecked = true;
+                RdpCertCheck.IsChecked = true;
             }
-            if (PaletteBox.SelectedItem == null) PaletteBox.SelectedIndex = 0;
 
-            SetComboValue(TermFontBox, "Cascadia Mono");
-            SetComboValue(TermFontSizeBox, "16");
+            _jumpHosts = new ObservableCollection<JumpHost>(Config.JumpHosts ?? new());
+            JumpHostsList.ItemsSource = _jumpHosts;
 
-            TermFgBox.Text = "#D0D0D0";
-            TermBgBox.Text = "#101010";
-            TermScrollbackBox.Value = 10000;
+            UpdateAuthMethodUI();
+            UpdateTerminalPreview();
+            UpdateLoginActionButtonsState();
+            UpdatePortForwardButtonsState();
+            UpdateJumpHostButtonsState();
 
-            SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
-
-            RdpResBox.SelectedIndex = 0;
-            RdpAudioCheck.IsChecked = true;
-            RdpClipboardCheck.IsChecked = true;
-            RdpCertCheck.IsChecked = true;
+        if (existingConfig == null)
+        {
+            void OnNameBoxLoaded(object sender, RoutedEventArgs args)
+            {
+                NameBox.Loaded -= OnNameBoxLoaded;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    NameBox.Focus(FocusState.Programmatic);
+                });
+            }
+            NameBox.Loaded += OnNameBoxLoaded;
         }
-
-        _jumpHosts = new ObservableCollection<JumpHost>(Config.JumpHosts ?? new());
-        JumpHostsList.ItemsSource = _jumpHosts;
     }
-
+    
     public Task<bool> ShowModalAsync()
     {
         _tcs = new TaskCompletionSource<bool>();
@@ -279,12 +300,27 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     }
 
     private void AuthMethodBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdateAuthMethodUI();
+
+    private void UpdateAuthMethodUI()
     {
-        if (KeyFilePanel != null)
-        {
-            bool isKeyFile = (AuthMethodBox.SelectedItem as ComboBoxItem)?.Content?.ToString() == "key_file";
-            KeyFilePanel.Visibility = isKeyFile ? Visibility.Visible : Visibility.Collapsed;
-        }
+        if (KeyFilePanel == null || PassBox == null || ShowPasswordCheck == null || AskPasswordHintText == null)
+            return;
+
+        string method = (AuthMethodBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "password";
+        bool isKeyFile = method == "key_file";
+        bool isAsk = method == "ask";
+
+        KeyFilePanel.Visibility = isKeyFile ? Visibility.Visible : Visibility.Collapsed;
+
+        PassBox.IsEnabled = !isAsk;
+        PassBox.Header = isKeyFile ? "Key Passphrase (optional)" : "Password";
+        PassBox.PlaceholderText = isAsk
+            ? "Prompted at connect"
+            : (isKeyFile ? "Leave empty if key is unencrypted" : "");
+
+        ShowPasswordCheck.Visibility = isAsk ? Visibility.Collapsed : Visibility.Visible;
+        AskPasswordHintText.Visibility = isAsk ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void BrowseKeyFile_Click(object sender, RoutedEventArgs e)
@@ -459,33 +495,60 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         }
     }
 
+    private void ShowValidationError(int navIndex, string title, string message, Control focusTarget)
+    {
+        NavView.SelectedItem = NavView.MenuItems[navIndex];
+        ValidationInfoBar.Title = title;
+        ValidationInfoBar.Message = message;
+        ValidationInfoBar.IsOpen = true;
+        focusTarget.Focus(FocusState.Programmatic);
+    }
+
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(NameBox.Text))
         {
-            NavView.SelectedItem = NavView.MenuItems[0];
-            NameBox.Focus(FocusState.Programmatic);
+            ShowValidationError(0, "Missing Display Name", "Please enter a display name for this server.", NameBox);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(HostBox.Text))
         {
-            NavView.SelectedItem = NavView.MenuItems[0];
-            HostBox.Focus(FocusState.Programmatic);
+            ShowValidationError(0, "Missing Host / IP", "Please enter a hostname or IP address.", HostBox);
             return;
         }
 
+        if (!int.TryParse(PortBox.Text.Trim(), out int p) || p is < 1 or > 65535)
+        {
+            ShowValidationError(0, "Invalid Port", "SSH port must be a number between 1 and 65535.", PortBox);
+            return;
+        }
+
+        string authMethod = (AuthMethodBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "password";
+        if (authMethod == "key_file" && string.IsNullOrWhiteSpace(KeyFileBox.Text))
+        {
+            ShowValidationError(0, "Missing Private Key", "Please select or enter a private key file path.", KeyFileBox);
+            return;
+        }
+
+        int rdpPort = 3389;
+        if (RdpEnabledSwitch.IsOn && (!int.TryParse(RdpPortBox.Text.Trim(), out rdpPort) || rdpPort is < 1 or > 65535))
+        {
+            ShowValidationError(4, "Invalid RDP Port", "RDP port must be a number between 1 and 65535.", RdpPortBox);
+            return;
+        }
+
+        ValidationInfoBar.IsOpen = false;
+
         Config.Name = NameBox.Text.Trim();
         Config.Host = HostBox.Text.Trim();
-        Config.Port = int.TryParse(PortBox.Text, out int p) && p is > 0 and <= 65535 ? p : 22;
+        Config.Port = p;
 
         Config.Folder = (FolderBox.SelectedItem?.ToString() ?? FolderBox.Text ?? "").Trim();
         Config.User = UserBox.Text.Trim();
         Config.Password = PassBox.Password.ToSecureString();
         Config.KeyFile = KeyFileBox.Text.Trim();
-
-        if (AuthMethodBox.SelectedItem is ComboBoxItem item)
-            Config.AuthMethod = item.Content?.ToString() ?? "password";
+        Config.AuthMethod = authMethod;
 
         // Terminal Logging
         Config.LoggingEnabled = EnableLoggingSwitch.IsOn;
@@ -547,7 +610,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
         // RDP
         Config.RdpEnabled = RdpEnabledSwitch.IsOn;
-        Config.RdpPort = int.TryParse(RdpPortBox.Text, out int rdpPort) && rdpPort is > 0 and <= 65535 ? rdpPort : 3389;
+        Config.RdpPort = rdpPort;
         Config.RdpResolution = (RdpResBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Full Screen";
         Config.RdpAudio = RdpAudioCheck.IsChecked == true;
         Config.RdpClipboard = RdpClipboardCheck.IsChecked == true;
@@ -569,12 +632,33 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     // --- POPUP DIALOG LOGIN ACTIONS HANDLERS ---
 
+    private void LoginActionList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdateLoginActionButtonsState();
+
+    private void LoginActionList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (LoginActionList.SelectedItem is LoginActionStep)
+            LoginAction_Edit_Click(sender, new RoutedEventArgs());
+    }
+
+    private void UpdateLoginActionButtonsState()
+    {
+        int idx = LoginActionList.SelectedIndex;
+        bool hasSelection = idx >= 0 && idx < LoginActions.Count;
+        BtnEditLoginAction.IsEnabled = hasSelection;
+        BtnDeleteLoginAction.IsEnabled = hasSelection;
+        BtnMoveLoginActionUp.IsEnabled = hasSelection && idx > 0;
+        BtnMoveLoginActionDown.IsEnabled = hasSelection && idx < LoginActions.Count - 1;
+    }
+
     private async void LoginAction_Add_Click(object sender, RoutedEventArgs e)
     {
         var newStep = new LoginActionStep { Expect = "", Send = "", Timeout = 5 };
         if (await ShowLoginActionEditorAsync("Add Sequence Step", newStep))
         {
             LoginActions.Add(newStep);
+            LoginActionList.SelectedItem = newStep;
+            UpdateLoginActionButtonsState();
         }
     }
 
@@ -586,16 +670,32 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             return;
         }
 
-        if (await ShowLoginActionEditorAsync("Edit Sequence Step", selectedStep))
+        var editedStep = new LoginActionStep
+        {
+            Expect = selectedStep.Expect,
+            Send = selectedStep.Send,
+            Timeout = selectedStep.Timeout
+        };
+
+        if (await ShowLoginActionEditorAsync("Edit Sequence Step", editedStep))
         {
             int idx = LoginActions.IndexOf(selectedStep);
-            if (idx >= 0) LoginActions[idx] = selectedStep;
+            if (idx >= 0)
+            {
+                LoginActions[idx] = editedStep;
+                LoginActionList.SelectedIndex = idx;
+                UpdateLoginActionButtonsState();
+            }
         }
     }
 
     private void LoginAction_Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (LoginActionList.SelectedItem is LoginActionStep step) LoginActions.Remove(step);
+        if (LoginActionList.SelectedItem is LoginActionStep step)
+        {
+            LoginActions.Remove(step);
+            UpdateLoginActionButtonsState();
+        }
     }
 
     private void LoginAction_Up_Click(object sender, RoutedEventArgs e)
@@ -607,6 +707,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             LoginActions.RemoveAt(idx);
             LoginActions.Insert(idx - 1, item);
             LoginActionList.SelectedIndex = idx - 1;
+            UpdateLoginActionButtonsState();
         }
     }
 
@@ -619,61 +720,135 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             LoginActions.RemoveAt(idx);
             LoginActions.Insert(idx + 1, item);
             LoginActionList.SelectedIndex = idx + 1;
+            UpdateLoginActionButtonsState();
         }
     }
 
-    private async Task<bool> ShowLoginActionEditorAsync(string title, LoginActionStep step)
+    private async Task<bool> ShowEditorDialogAsync(
+        string title,
+        UIElement content,
+        Func<Action<string, Control?>, bool> validate,
+        Control? initialFocus = null)
     {
         if (_isDialogOpen || this.Content?.XamlRoot == null) return false;
 
-        var expectBox = new TextBox { Text = step.Expect, Header = "Expect" };
-        var sendBox = new TextBox { Text = step.Send, Header = "Send" };
-        var timeoutBox = new NumberBox { Value = step.Timeout, Header = "Timeout (seconds)", Minimum = 1, Maximum = 300, HorizontalAlignment = HorizontalAlignment.Stretch };
-
-        var contentPanel = new StackPanel
+        var errorBar = new InfoBar
         {
-            Spacing = 10,
-            Width = 320,
-            Children =
-            {
-                expectBox,
-                sendBox,
-                timeoutBox
-            }
+            Severity = InfoBarSeverity.Error,
+            IsOpen = false,
+            IsClosable = false
+        };
+
+        var wrapper = new StackPanel
+        {
+            Spacing = 12,
+            Children = { errorBar, content }
         };
 
         var dialog = new ContentDialog
         {
             Title = title,
-            Content = contentPanel,
+            Content = wrapper,
             PrimaryButtonText = "OK",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = (this.Content as FrameworkElement)?.RequestedTheme ?? ElementTheme.Default,
             XamlRoot = this.Content.XamlRoot
         };
 
+        void ReportError(string message, Control? target)
+        {
+            errorBar.Message = message;
+            errorBar.IsOpen = true;
+            if (target != null)
+            {
+                target.Focus(FocusState.Programmatic);
+                if (target is TextBox tb) tb.SelectAll();
+            }
+        }
+
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            errorBar.IsOpen = false;
+            if (!validate(ReportError))
+            {
+                args.Cancel = true;
+            }
+        };
+
+        if (initialFocus != null)
+        {
+            dialog.Opened += (_, _) => initialFocus.Focus(FocusState.Programmatic);
+        }
+
         _isDialogOpen = true;
-        ContentDialogResult result;
         try
         {
-            result = await dialog.ShowAsync();
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
         finally
         {
             _isDialogOpen = false;
         }
+    }
 
-        if (result == ContentDialogResult.Primary)
+    private async Task<bool> ShowLoginActionEditorAsync(string title, LoginActionStep step)
+    {
+        var expectBox = new TextBox
+        {
+            Text = step.Expect,
+            Header = "Expect",
+            PlaceholderText = "e.g. password: or $"
+        };
+        var sendBox = new TextBox
+        {
+            Text = step.Send,
+            Header = "Send",
+            PlaceholderText = "Text or command to send"
+        };
+        var timeoutBox = new NumberBox
+        {
+            Value = step.Timeout > 0 ? step.Timeout : 5,
+            Header = "Timeout (seconds)",
+            Minimum = 1,
+            Maximum = 300,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+
+        var contentPanel = new StackPanel
+        {
+            Spacing = 12,
+            Width = 320,
+            Children = { expectBox, sendBox, timeoutBox }
+        };
+
+        bool confirmed = await ShowEditorDialogAsync(title, contentPanel, reportError =>
+        {
+            if (string.IsNullOrWhiteSpace(expectBox.Text))
+            {
+                reportError("Please enter the expected prompt text.", expectBox);
+                return false;
+            }
+
+            if (double.IsNaN(timeoutBox.Value) || timeoutBox.Value is < 1 or > 300)
+            {
+                reportError("Timeout must be between 1 and 300 seconds.", timeoutBox);
+                return false;
+            }
+
+            return true;
+        }, initialFocus: expectBox);
+
+        if (confirmed)
         {
             step.Expect = expectBox.Text.Trim();
             step.Send = sendBox.Text; // Keep original formatting for passwords or spaces
-            step.Timeout = double.IsNaN(timeoutBox.Value) ? 5 : (int)timeoutBox.Value;
+            step.Timeout = Math.Clamp((int)timeoutBox.Value, 1, 300);
             return true;
         }
         return false;
     }
-
-    // --- OTHER UI HANDLERS ---
 
     private void ShowPasswordCheck_Changed(object sender, RoutedEventArgs e)
     {
@@ -710,8 +885,9 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                         TermFgBox.Text = "#FFFFFF"; TermBgBox.Text = "#000000"; break;
                 }
 
-                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
-                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
+                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
+                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
+                UpdateTerminalPreview();
             }
             finally
             {
@@ -724,8 +900,9 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     {
         if (sender is TextBox tb)
         {
-            if (tb.Equals(TermFgBox)) UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
-            if (tb.Equals(TermBgBox)) UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
+            if (tb.Equals(TermFgBox)) UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
+            if (tb.Equals(TermBgBox)) UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
+            UpdateTerminalPreview();
 
             if (!_isColorUpdating && ColorSchemeBox.SelectedIndex != 5 && tb.FocusState != FocusState.Unfocused)
             {
@@ -736,38 +913,51 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         }
     }
 
-    private static void UpdateColorPreview(string hex, Microsoft.UI.Xaml.Shapes.Rectangle preview, ColorPicker? picker = null)
+    private static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
     {
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex) || !hex.StartsWith('#')) return false;
+
+        string raw = hex.TrimStart('#');
         try
         {
-            if (!string.IsNullOrWhiteSpace(hex) && hex.StartsWith('#'))
+            byte a = 255;
+            int offset = 0;
+
+            if (raw.Length == 8)
             {
-                hex = hex.TrimStart('#');
-                byte a = 255;
-                int offset = 0;
+                a = Convert.ToByte(raw[..2], 16);
+                offset = 2;
+            }
 
-                if (hex.Length == 8)
-                {
-                    a = Convert.ToByte(hex[..2], 16);
-                    offset = 2;
-                }
-
-                if (hex.Length == 6 || hex.Length == 8)
-                {
-                    byte r = Convert.ToByte(hex.Substring(offset, 2), 16);
-                    byte g = Convert.ToByte(hex.Substring(offset + 2, 2), 16);
-                    byte b = Convert.ToByte(hex.Substring(offset + 4, 2), 16);
-
-                    var color = Windows.UI.Color.FromArgb(a, r, g, b);
-                    preview.Fill = new SolidColorBrush(color);
-                    if (picker != null && picker.Color != color)
-                    {
-                        picker.Color = color;
-                    }
-                }
+            if (raw.Length is 6 or 8)
+            {
+                byte r = Convert.ToByte(raw.Substring(offset, 2), 16);
+                byte g = Convert.ToByte(raw.Substring(offset + 2, 2), 16);
+                byte b = Convert.ToByte(raw.Substring(offset + 4, 2), 16);
+                color = Windows.UI.Color.FromArgb(a, r, g, b);
+                return true;
             }
         }
         catch { }
+
+        return false;
+    }
+
+    private static void UpdateColorPreview(string hex, Microsoft.UI.Xaml.Shapes.Rectangle preview, TextBlock? hexLabel = null, ColorPicker? picker = null)
+    {
+        if (TryParseHexColor(hex, out var color))
+        {
+            preview.Fill = new SolidColorBrush(color);
+            if (hexLabel != null)
+            {
+                hexLabel.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+            }
+            if (picker != null && picker.Color != color)
+            {
+                picker.Color = color;
+            }
+        }
     }
 
     private void TermFgPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
@@ -778,7 +968,8 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         try
         {
             TermFgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview);
+            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel);
+            UpdateTerminalPreview();
             ColorSchemeBox.SelectedIndex = 5;
         }
         finally
@@ -795,12 +986,43 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         try
         {
             TermBgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview);
+            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel);
+            UpdateTerminalPreview();
             ColorSchemeBox.SelectedIndex = 5;
         }
         finally
         {
             _isColorUpdating = false;
+        }
+    }
+
+    private void TermFont_Changed(object sender, SelectionChangedEventArgs e)
+        => UpdateTerminalPreview();
+
+    private void TermFont_LostFocus(object sender, RoutedEventArgs e)
+        => UpdateTerminalPreview();
+
+    private void UpdateTerminalPreview()
+    {
+        if (TermPreviewBorder == null || TermPreviewText == null) return;
+
+        if (TryParseHexColor(TermBgBox.Text, out var bgColor))
+            TermPreviewBorder.Background = new SolidColorBrush(bgColor);
+
+        if (TryParseHexColor(TermFgBox.Text, out var fgColor))
+            TermPreviewText.Foreground = new SolidColorBrush(fgColor);
+
+        string fontName = GetComboValue(TermFontBox, "Consolas").Trim();
+        if (!string.IsNullOrWhiteSpace(fontName))
+        {
+            try { TermPreviewText.FontFamily = new FontFamily(fontName); }
+            catch { TermPreviewText.FontFamily = new FontFamily("Consolas"); }
+        }
+
+        string rawSize = GetComboValue(TermFontSizeBox, "16").Trim();
+        if (double.TryParse(rawSize, NumberStyles.Float, CultureInfo.InvariantCulture, out double size) && size is >= 6 and <= 72)
+        {
+            TermPreviewText.FontSize = size;
         }
     }
 
@@ -811,11 +1033,8 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         _isColorUpdating = true;
         try
         {
-            int paletteIdx = Convert.ToInt32(localSettings.Values["GlobalDefaultPalette"] ?? 0);
+            int paletteIdx = int.TryParse(localSettings.Values["GlobalDefaultPalette"]?.ToString(), out int pIdx) ? pIdx : 0;
             PaletteBox.SelectedIndex = Math.Clamp(paletteIdx, 0, PaletteBox.Items.Count - 1);
-
-            int schemeIdx = Convert.ToInt32(localSettings.Values["GlobalDefaultScheme"] ?? 0);
-            ColorSchemeBox.SelectedIndex = Math.Clamp(schemeIdx, 0, ColorSchemeBox.Items.Count - 1);
 
             TermFgBox.Text = localSettings.Values["GlobalDefaultFg"] as string ?? "#000000";
             TermBgBox.Text = localSettings.Values["GlobalDefaultBg"] as string ?? "#FFFFDD";
@@ -835,7 +1054,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             SetComboValue(TermFontBox, string.IsNullOrWhiteSpace(globalFontName) ? "Consolas" : globalFontName);
             SetComboValue(TermFontSizeBox, globalFontSize.ToString(CultureInfo.InvariantCulture));
 
-            double scrollback = Convert.ToDouble(localSettings.Values["GlobalDefaultScrollback"] ?? 10000.0);
+            double scrollback = double.TryParse(localSettings.Values["GlobalDefaultScrollback"]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sb) ? sb : 10000.0;
             TermScrollbackBox.Value = double.IsNaN(scrollback) ? 10000.0 : Math.Clamp(scrollback, 100, 1_000_000);
 
             string? globalLog = localSettings.Values["GlobalDefaultLogPath"] as string;
@@ -844,8 +1063,10 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                 LogPathTextBox.Text = globalLog;
             }
 
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgPicker);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgPicker);
+            SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
+            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
+            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
+            UpdateTerminalPreview();
         }
         finally
         {
@@ -876,12 +1097,30 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     // --- POPUP DIALOG PORT FORWARDING HANDLERS ---
 
+    private void PortForwardList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdatePortForwardButtonsState();
+
+    private void PortForwardList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (PortForwardList.SelectedItem is PortForwardRule)
+            PortForward_Edit_Click(sender, new RoutedEventArgs());
+    }
+
+    private void UpdatePortForwardButtonsState()
+    {
+        bool hasSelection = PortForwardList.SelectedItem is PortForwardRule;
+        BtnEditPortForward.IsEnabled = hasSelection;
+        BtnDeletePortForward.IsEnabled = hasSelection;
+    }
+
     private async void PortForward_Add_Click(object sender, RoutedEventArgs e)
     {
         var newRule = new PortForwardRule { Name = "", Type = "Local", SourcePort = 8080, DestinationHost = "localhost", DestinationPort = 80 };
         if (await ShowPortForwardEditorAsync("Add Port Forwarding Rule", newRule))
         {
             PortForwardRules.Add(newRule);
+            PortForwardList.SelectedItem = newRule;
+            UpdatePortForwardButtonsState();
         }
     }
 
@@ -893,10 +1132,24 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             return;
         }
 
-        if (await ShowPortForwardEditorAsync("Edit Port Forwarding Rule", selectedRule))
+        var editedRule = new PortForwardRule
+        {
+            Name = selectedRule.Name,
+            Type = selectedRule.Type,
+            SourcePort = selectedRule.SourcePort,
+            DestinationHost = selectedRule.DestinationHost,
+            DestinationPort = selectedRule.DestinationPort
+        };
+
+        if (await ShowPortForwardEditorAsync("Edit Port Forwarding Rule", editedRule))
         {
             int idx = PortForwardRules.IndexOf(selectedRule);
-            if (idx >= 0) PortForwardRules[idx] = selectedRule;
+            if (idx >= 0)
+            {
+                PortForwardRules[idx] = editedRule;
+                PortForwardList.SelectedIndex = idx;
+                UpdatePortForwardButtonsState();
+            }
         }
     }
 
@@ -905,67 +1158,103 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         if (PortForwardList.SelectedItem is PortForwardRule rule)
         {
             PortForwardRules.Remove(rule);
+            UpdatePortForwardButtonsState();
         }
     }
 
     private async Task<bool> ShowPortForwardEditorAsync(string title, PortForwardRule rule)
     {
-        if (_isDialogOpen || this.Content?.XamlRoot == null) return false;
-
-        var nameBox = new TextBox { Text = rule.Name, Header = "Rule Name" };
+        var nameBox = new TextBox
+        {
+            Text = rule.Name,
+            Header = "Rule Name",
+            PlaceholderText = "e.g. Web Tunnel"
+        };
         var typeBox = new ComboBox
         {
+            Header = "Type",
             ItemsSource = new[] { "Local", "Remote", "Dynamic" },
-            SelectedItem = rule.Type,
+            SelectedItem = string.IsNullOrWhiteSpace(rule.Type) ? "Local" : rule.Type,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        var sourcePortBox = new TextBox { Text = rule.SourcePort.ToString(), Header = "Source Port" };
-        var destHostBox = new TextBox { Text = rule.DestinationHost, Header = "Destination Host" };
-        var destPortBox = new TextBox { Text = rule.DestinationPort.ToString(), Header = "Destination Port" };
+        var sourcePortBox = new TextBox
+        {
+            Text = rule.SourcePort > 0 ? rule.SourcePort.ToString() : "",
+            Header = "Source Port",
+            PlaceholderText = "1 - 65535"
+        };
+        var destHostBox = new TextBox
+        {
+            Text = rule.DestinationHost,
+            Header = "Destination Host",
+            PlaceholderText = "localhost"
+        };
+        var destPortBox = new TextBox
+        {
+            Text = rule.DestinationPort > 0 ? rule.DestinationPort.ToString() : "",
+            Header = "Destination Port",
+            PlaceholderText = "1 - 65535"
+        };
+
+        void UpdateDestinationFieldsState()
+        {
+            bool isDynamic = (typeBox.SelectedItem?.ToString() ?? "Local") == "Dynamic";
+            destHostBox.IsEnabled = !isDynamic;
+            destPortBox.IsEnabled = !isDynamic;
+            destHostBox.PlaceholderText = isDynamic ? "Not used for Dynamic (SOCKS)" : "localhost";
+            destPortBox.PlaceholderText = isDynamic ? "Not used" : "1 - 65535";
+        }
+
+        typeBox.SelectionChanged += (_, _) => UpdateDestinationFieldsState();
+        UpdateDestinationFieldsState();
 
         var contentPanel = new StackPanel
         {
-            Spacing = 10,
-            Width = 300,
-            Children =
+            Spacing = 12,
+            Width = 320,
+            Children = { nameBox, typeBox, sourcePortBox, destHostBox, destPortBox }
+        };
+
+        int parsedSourcePort = 0;
+        int parsedDestPort = 0;
+
+        bool confirmed = await ShowEditorDialogAsync(title, contentPanel, reportError =>
+        {
+            if (!int.TryParse(sourcePortBox.Text.Trim(), out parsedSourcePort) || parsedSourcePort is < 1 or > 65535)
             {
-                nameBox,
-                new TextBlock { Text = "Type" },
-                typeBox,
-                sourcePortBox,
-                destHostBox,
-                destPortBox
+                reportError("Source port must be a number between 1 and 65535.", sourcePortBox);
+                return false;
             }
-        };
 
-        var dialog = new ContentDialog
-        {
-            Title = title,
-            Content = contentPanel,
-            PrimaryButtonText = "OK",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = this.Content.XamlRoot
-        };
+            bool isDynamic = (typeBox.SelectedItem?.ToString() ?? "Local") == "Dynamic";
+            if (!isDynamic)
+            {
+                if (string.IsNullOrWhiteSpace(destHostBox.Text))
+                {
+                    reportError("Please enter a destination host or IP address.", destHostBox);
+                    return false;
+                }
 
-        _isDialogOpen = true;
-        ContentDialogResult result;
-        try
-        {
-            result = await dialog.ShowAsync();
-        }
-        finally
-        {
-            _isDialogOpen = false;
-        }
+                if (!int.TryParse(destPortBox.Text.Trim(), out parsedDestPort) || parsedDestPort is < 1 or > 65535)
+                {
+                    reportError("Destination port must be a number between 1 and 65535.", destPortBox);
+                    return false;
+                }
+            }
 
-        if (result == ContentDialogResult.Primary)
+            return true;
+        }, initialFocus: nameBox);
+
+        if (confirmed)
         {
+            string selectedType = typeBox.SelectedItem?.ToString() ?? "Local";
+            bool isDynamic = selectedType == "Dynamic";
+
             rule.Name = nameBox.Text.Trim();
-            rule.Type = typeBox.SelectedItem?.ToString() ?? "Local";
-            if (int.TryParse(sourcePortBox.Text, out int sp) && sp is > 0 and <= 65535) rule.SourcePort = sp;
-            rule.DestinationHost = destHostBox.Text.Trim();
-            if (int.TryParse(destPortBox.Text, out int dp) && dp is > 0 and <= 65535) rule.DestinationPort = dp;
+            rule.Type = selectedType;
+            rule.SourcePort = parsedSourcePort;
+            rule.DestinationHost = isDynamic ? "" : destHostBox.Text.Trim();
+            rule.DestinationPort = isDynamic ? 0 : parsedDestPort;
             return true;
         }
         return false;
@@ -983,6 +1272,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                 Title = title,
                 Content = message,
                 CloseButtonText = "OK",
+                RequestedTheme = (this.Content as FrameworkElement)?.RequestedTheme ?? ElementTheme.Default,
                 XamlRoot = this.Content.XamlRoot
             };
             await dialog.ShowAsync();
@@ -1018,12 +1308,33 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     // --- POPUP DIALOG JUMP HOST HANDLERS ---
 
+    private void JumpHostsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdateJumpHostButtonsState();
+
+    private void JumpHostsList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (JumpHostsList.SelectedItem is JumpHost)
+            BtnEditJumpHost_Click(sender, new RoutedEventArgs());
+    }
+
+    private void UpdateJumpHostButtonsState()
+    {
+        int idx = JumpHostsList.SelectedIndex;
+        bool hasSelection = idx >= 0 && idx < _jumpHosts.Count;
+        BtnEditJumpHost.IsEnabled = hasSelection;
+        BtnDeleteJumpHost.IsEnabled = hasSelection;
+        BtnMoveJumpHostUp.IsEnabled = hasSelection && idx > 0;
+        BtnMoveJumpHostDown.IsEnabled = hasSelection && idx < _jumpHosts.Count - 1;
+    }
+
     private async void BtnAddJumpHost_Click(object sender, RoutedEventArgs e)
     {
         var newHost = new JumpHost { Port = 22 };
         if (await ShowJumpHostDialogAsync("Add Jump Host", newHost))
         {
             _jumpHosts.Add(newHost);
+            JumpHostsList.SelectedItem = newHost;
+            UpdateJumpHostButtonsState();
         }
     }
 
@@ -1046,13 +1357,22 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         if (await ShowJumpHostDialogAsync("Edit Jump Host", editHost))
         {
             int idx = _jumpHosts.IndexOf(selectedHost);
-            if (idx >= 0) _jumpHosts[idx] = editHost;
+            if (idx >= 0)
+            {
+                _jumpHosts[idx] = editHost;
+                JumpHostsList.SelectedIndex = idx;
+                UpdateJumpHostButtonsState();
+            }
         }
     }
 
     private void BtnDeleteJumpHost_Click(object sender, RoutedEventArgs e)
     {
-        if (JumpHostsList.SelectedItem is JumpHost host) _jumpHosts.Remove(host);
+        if (JumpHostsList.SelectedItem is JumpHost host)
+        {
+            _jumpHosts.Remove(host);
+            UpdateJumpHostButtonsState();
+        }
     }
 
     private void BtnMoveJumpHostUp_Click(object sender, RoutedEventArgs e)
@@ -1064,6 +1384,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             _jumpHosts.RemoveAt(idx);
             _jumpHosts.Insert(idx - 1, item);
             JumpHostsList.SelectedIndex = idx - 1;
+            UpdateJumpHostButtonsState();
         }
     }
 
@@ -1076,16 +1397,15 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             _jumpHosts.RemoveAt(idx);
             _jumpHosts.Insert(idx + 1, item);
             JumpHostsList.SelectedIndex = idx + 1;
+            UpdateJumpHostButtonsState();
         }
     }
 
     private async Task<bool> ShowJumpHostDialogAsync(string title, JumpHost host)
     {
-        if (_isDialogOpen || this.Content?.XamlRoot == null) return false;
-
-        var hostBox = new TextBox { Text = host.Host, Width = 250 };
+        var hostBox = new TextBox { Text = host.Host, PlaceholderText = "bastion.example.com", Width = 250 };
         var portBox = new NumberBox { Value = host.Port > 0 ? host.Port : 22, Minimum = 1, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
-        var userBox = new TextBox { Text = host.User, Width = 250 };
+        var userBox = new TextBox { Text = host.User, PlaceholderText = "Username", Width = 250 };
         var passBox = new PasswordBox { Password = host.Password.ToPlainString(), Width = 250 };
 
         var grid = new Grid { ColumnSpacing = 15, RowSpacing = 15 };
@@ -1111,42 +1431,27 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         AddRow("User:", userBox, 2);
         AddRow("Password:", passBox, 3);
 
-        var dialog = new ContentDialog
-        {
-            Title = title,
-            Content = grid,
-            PrimaryButtonText = "OK",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = this.Content.XamlRoot
-        };
-
-        dialog.PrimaryButtonClick += (_, args) =>
+        bool confirmed = await ShowEditorDialogAsync(title, grid, reportError =>
         {
             if (string.IsNullOrWhiteSpace(hostBox.Text))
             {
-                args.Cancel = true;
-                hostBox.Focus(FocusState.Programmatic);
+                reportError("Please enter a jump host address.", hostBox);
+                return false;
             }
-        };
 
-        hostBox.Loaded += (s, ev) => hostBox.Focus(FocusState.Programmatic);
+            if (double.IsNaN(portBox.Value) || portBox.Value is < 1 or > 65535)
+            {
+                reportError("Port must be between 1 and 65535.", portBox);
+                return false;
+            }
 
-        _isDialogOpen = true;
-        ContentDialogResult result;
-        try
-        {
-            result = await dialog.ShowAsync();
-        }
-        finally
-        {
-            _isDialogOpen = false;
-        }
+            return true;
+        }, initialFocus: hostBox);
 
-        if (result == ContentDialogResult.Primary)
+        if (confirmed)
         {
             host.Host = hostBox.Text.Trim();
-            host.Port = double.IsNaN(portBox.Value) ? 22 : (int)portBox.Value;
+            host.Port = Math.Clamp((int)portBox.Value, 1, 65535);
             host.User = userBox.Text.Trim();
             host.Password = passBox.Password.ToSecureString();
             return true;

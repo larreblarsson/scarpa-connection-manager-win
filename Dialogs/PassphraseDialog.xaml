@@ -30,9 +30,9 @@
             TextWrapping="Wrap"
             Visibility="Collapsed" />
 
-        <CheckBox
-            x:Name="RememberCheck"
+        <CheckBox x:Name="RememberCheck"
             Content="Remember master passphrase"
+            Click="RememberCheck_Click"
             Visibility="Collapsed" />
-    </StackPanel>
+     </StackPanel>
 </ContentDialog>

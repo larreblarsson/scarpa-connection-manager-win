@@ -531,8 +531,13 @@ public sealed partial class TerminalControl : UserControl
                     {
                         authMethods.Add(new PasswordAuthenticationMethod(username, pass));
                     }
+                    else
+                    {
+                        authMethods.Add(new NoneAuthenticationMethod(username));
+                    }
 
                     var kbdAuth = new KeyboardInteractiveAuthenticationMethod(username);
+
                     kbdAuth.AuthenticationPrompt += (_, e) =>
                     {
                         foreach (var prompt in e.Prompts)
@@ -597,6 +602,7 @@ public sealed partial class TerminalControl : UserControl
                     catch (Exception ex) when (attempt < maxAttempts && !token.IsCancellationRequested && !_isClosed)
                     {
                         try { candidate.Dispose(); } catch { }
+                        await Task.Delay(60, token);
 
                         string? forwardErr = jumpChain?.LastForwardError;
                         bool isPermanentPolicyBlock = !string.IsNullOrWhiteSpace(forwardErr) &&
@@ -622,6 +628,7 @@ public sealed partial class TerminalControl : UserControl
                     catch (Exception ex)
                     {
                         try { candidate.Dispose(); } catch { }
+                        try { await Task.Delay(60, token); } catch { }
 
                         string? forwardErr = jumpChain?.LastForwardError;
                         if (!string.IsNullOrWhiteSpace(forwardErr) &&

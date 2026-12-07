@@ -68,7 +68,9 @@ public sealed partial class SshSessionWindow : Window
                     _initialConfig,
                     _allServers,
                     PromptForJumpSecret,
-                    _connectCts.Token);
+                    _connectCts.Token,
+                    this.DispatcherQueue,
+                    this.Content?.XamlRoot);
 
                 if (_isClosed)
                 {
@@ -103,7 +105,7 @@ public sealed partial class SshSessionWindow : Window
             AppTitleText.Text = connectedTitle;
             this.Title = connectedTitle;
 
-            _termControl = new TerminalControl(targetConfig, _logPath);
+            _termControl = new TerminalControl(targetConfig, _logPath, _jumpTunnel);
             TerminalGrid.Children.Add(_termControl);
         }
         catch (OperationCanceledException)

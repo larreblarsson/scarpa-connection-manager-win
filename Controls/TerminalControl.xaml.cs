@@ -29,6 +29,7 @@ public sealed partial class TerminalControl : UserControl
 
     private SshClient? _sshClient;
     private ShellStream? _shellStream;
+    private readonly IDisposable? _jumpTunnel;
 
     private readonly object _logLock = new();
     private StreamWriter? _logWriter;
@@ -48,10 +49,11 @@ public sealed partial class TerminalControl : UserControl
     private TaskCompletionSource<bool>? _expectTcs;
     private readonly StringBuilder _loginBuffer = new();
 
-    public TerminalControl(ServerConfig cfg, string? logPath)
+    public TerminalControl(ServerConfig cfg, string? logPath, IDisposable? jumpTunnel = null)
     {
         this.InitializeComponent();
         _config = cfg;
+        _jumpTunnel = jumpTunnel;
 
         if (cfg.LoggingEnabled && !string.IsNullOrWhiteSpace(logPath))
         {
@@ -494,7 +496,7 @@ public sealed partial class TerminalControl : UserControl
     {
         var token = _sessionCts.Token;
 
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             try
             {
@@ -551,25 +553,90 @@ public sealed partial class TerminalControl : UserControl
                     authMethods.Add(kbdAuth);
                 }
 
-                var connectionInfo = new ConnectionInfo(cfg.Host, cfg.Port > 0 ? cfg.Port : 22, username, authMethods.ToArray())
-                {
-                    Timeout = TimeSpan.FromSeconds(15)
-                };
+                var jumpChain = _jumpTunnel as JumpTunnelChain;
+                int maxAttempts = jumpChain != null ? 3 : 1;
+                SshClient? connectedClient = null;
 
-                var client = new SshClient(connectionInfo);
-                using var cancelReg = token.Register(() =>
+                for (int attempt = 1; attempt <= maxAttempts; attempt++)
                 {
-                    try { client.Dispose(); } catch { }
-                });
+                    if (token.IsCancellationRequested || _isClosed) return;
 
-                client.Connect();
-                if (token.IsCancellationRequested || _isClosed)
-                {
-                    client.Dispose();
-                    return;
+                    if (jumpChain != null && !jumpChain.IsHealthy)
+                    {
+                        string reason = jumpChain.LastForwardError ?? "Jump host connection dropped.";
+                        throw new InvalidOperationException($"Jump tunnel disconnected: {reason}");
+                    }
+
+                    var connectionInfo = new ConnectionInfo(cfg.Host, cfg.Port > 0 ? cfg.Port : 22, username, authMethods.ToArray())
+                    {
+                        Timeout = TimeSpan.FromSeconds(30)
+                    };
+
+                    var candidate = new SshClient(connectionInfo)
+                    {
+                        KeepAliveInterval = TimeSpan.FromSeconds(15)
+                    };
+
+                    using var cancelReg = token.Register(() =>
+                    {
+                        try { candidate.Dispose(); } catch { }
+                    });
+
+                    try
+                    {
+                        candidate.Connect();
+                        if (token.IsCancellationRequested || _isClosed)
+                        {
+                            candidate.Dispose();
+                            return;
+                        }
+
+                        connectedClient = candidate;
+                        break;
+                    }
+                    catch (Exception ex) when (attempt < maxAttempts && !token.IsCancellationRequested && !_isClosed)
+                    {
+                        try { candidate.Dispose(); } catch { }
+
+                        string? forwardErr = jumpChain?.LastForwardError;
+                        bool isPermanentPolicyBlock = !string.IsNullOrWhiteSpace(forwardErr) &&
+                            forwardErr.Contains("administratively prohibited", StringComparison.OrdinalIgnoreCase);
+
+                        bool isTransientBannerOrSocketDrop =
+                            ex.Message.Contains("identification string", StringComparison.OrdinalIgnoreCase) ||
+                            ex is System.Net.Sockets.SocketException ||
+                            ex.InnerException is System.Net.Sockets.SocketException;
+
+                        if (isPermanentPolicyBlock || !isTransientBannerOrSocketDrop)
+                        {
+                            if (!string.IsNullOrWhiteSpace(forwardErr))
+                                throw new InvalidOperationException($"{ex.Message} (Jump tunnel: {forwardErr})", ex);
+                            throw;
+                        }
+
+                        string detail = string.IsNullOrWhiteSpace(forwardErr) ? "" : $" ({forwardErr})";
+                        SendToTerminal($"\r\n\x1b[33m[Jump Tunnel] Target closed stream before SSH banner{detail} — retrying ({attempt}/{maxAttempts - 1})...\x1b[0m\r\n");
+
+                        await Task.Delay(750 * attempt, token);
+                    }
+                    catch (Exception ex)
+                    {
+                        try { candidate.Dispose(); } catch { }
+
+                        string? forwardErr = jumpChain?.LastForwardError;
+                        if (!string.IsNullOrWhiteSpace(forwardErr) &&
+                            !ex.Message.Contains(forwardErr, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException($"{ex.Message} (Jump tunnel: {forwardErr})", ex);
+                        }
+                        throw;
+                    }
                 }
 
-                _sshClient = client;
+                if (connectedClient == null)
+                    return;
+
+                _sshClient = connectedClient;
 
                 if (cfg.PortForwardRules != null)
                 {

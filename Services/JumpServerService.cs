@@ -118,6 +118,33 @@ public sealed class JumpTunnelChain : IDisposable
             sb.AppendLine($"  Hop #{t.HopIndex} ({t.HopHost} -> {t.ForwardToHost}:{t.ForwardToPort}): Connected={t.JumpClient.IsConnected}, ForwardStarted={t.ForwardedPort.IsStarted}, Bound={t.LocalHost}:{t.LocalPort}, LastErr={t.LastForwardError ?? "none"}");
         }
 
+        // 1. Test reading the banner through Hop #2's local forwarded port WITHOUT sending a client banner first
+        try
+        {
+            using var tcp = new System.Net.Sockets.TcpClient();
+            var connectTask = tcp.ConnectAsync(LocalHost, (int)LocalPort);
+            if (connectTask.Wait(TimeSpan.FromSeconds(3)))
+            {
+                var stream = tcp.GetStream();
+                stream.ReadTimeout = 3000;
+                var buf = new byte[64];
+                int n = stream.Read(buf, 0, buf.Length);
+                if (n > 0)
+                    sb.AppendLine($"  Local tunnel socket ({LocalHost}:{LocalPort}) -> RECEIVED {n}B: {Encoding.ASCII.GetString(buf, 0, n).Trim()}");
+                else
+                    sb.AppendLine($"  Local tunnel socket ({LocalHost}:{LocalPort}) -> EOF (0 bytes received before close)");
+            }
+            else
+            {
+                sb.AppendLine($"  Local tunnel socket ({LocalHost}:{LocalPort}) -> Connect timeout");
+            }
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine($"  Local tunnel socket ({LocalHost}:{LocalPort}) -> Exception: {ex.InnerException?.Message ?? ex.Message}");
+        }
+
+        // 2. Test direct TCP + check sshd forwarding config from Hop #2
         var lastHop = _tunnels[^1];
         if (lastHop.JumpClient.IsConnected)
         {
@@ -125,16 +152,16 @@ public sealed class JumpTunnelChain : IDisposable
             {
                 string safeHost = FinalTargetHost.Replace("'", "'\\''");
                 int safePort = FinalTargetPort;
-                string probeCmd = $"sh -c 'timeout 4 bash -c \"exec 3<>/dev/tcp/{safeHost}/{safePort} && IFS= read -r -t 3 -n 64 line <&3 && printf \\\"BANNER:%s\\\" \\\"\\$line\\\" || printf \\\"EMPTY_EOF\\\"\" 2>&1 || printf \"EXIT:%s\" \"$?\"'";
+                string probeCmd = $"sh -c 'timeout 4 bash -c \"exec 3<>/dev/tcp/{safeHost}/{safePort} && IFS= read -r -t 3 -n 64 line <&3 && printf \\\"BANNER:%s\\\" \\\"\\$line\\\" || printf \\\"EMPTY_EOF\\\"\" 2>&1; printf \" | sshd_cfg:\"; grep -hiE \"AllowTcpForwarding|PermitOpen|DisableForwarding\" /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null | tr \"\\n\" \";\"'";
 
                 using var cmd = lastHop.JumpClient.CreateCommand(probeCmd);
                 cmd.CommandTimeout = TimeSpan.FromSeconds(6);
                 string output = cmd.Execute().Trim();
-                sb.AppendLine($"  Hop #{lastHop.HopIndex} direct TCP probe to {FinalTargetHost}:{FinalTargetPort} -> {output}");
+                sb.AppendLine($"  Hop #{lastHop.HopIndex} probe to {FinalTargetHost}:{FinalTargetPort} -> {output}");
             }
             catch (Exception ex)
             {
-                sb.AppendLine($"  Hop #{lastHop.HopIndex} direct TCP probe failed: {ex.GetType().Name}: {ex.Message}");
+                sb.AppendLine($"  Hop #{lastHop.HopIndex} probe failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
 

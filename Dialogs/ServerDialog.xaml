@@ -340,8 +340,15 @@
                                         </Grid>
                                     </Button.Content>
                                     <Button.Flyout>
-                                        <Flyout>
-                                            <ColorPicker x:Name="TermFgPicker" ColorChanged="TermFgPicker_ColorChanged" IsColorChannelTextInputVisible="True" IsHexInputVisible="True" />
+                                        <Flyout x:Name="TermFgFlyout" Opening="TermFgFlyout_Opening" Opened="TermFgFlyout_Opened" Closed="TermFgFlyout_Closed">      
+                                             <StackPanel Spacing="12">
+                                                <ColorPicker x:Name="TermFgPicker" ColorChanged="TermFgPicker_ColorChanged" IsColorChannelTextInputVisible="True" IsHexInputVisible="True" />
+                                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                                    <Button Content="OK" Style="{ThemeResource AccentButtonStyle}" Click="TermFgOk_Click" Width="80" />
+                                                    <Button Content="Cancel" Click="TermFgCancel_Click" Width="80" />
+                                                </StackPanel>
+                                            </StackPanel>
                                         </Flyout>
                                     </Button.Flyout>
                                 </Button>
@@ -363,13 +370,20 @@
                                         </Grid>
                                     </Button.Content>
                                     <Button.Flyout>
-                                        <Flyout>
-                                            <ColorPicker x:Name="TermBgPicker" ColorChanged="TermBgPicker_ColorChanged" IsColorChannelTextInputVisible="True" IsHexInputVisible="True" />
+                                        <Flyout x:Name="TermBgFlyout" Opening="TermBgFlyout_Opening" Opened="TermBgFlyout_Opened" Closed="TermBgFlyout_Closed">        
+                                            <StackPanel Spacing="12">
+                                                <ColorPicker x:Name="TermBgPicker" ColorChanged="TermBgPicker_ColorChanged" IsColorChannelTextInputVisible="True" IsHexInputVisible="True" />
+                                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                                    <Button Content="OK" Style="{ThemeResource AccentButtonStyle}" Click="TermBgOk_Click" Width="80" />
+                                                    <Button Content="Cancel" Click="TermBgCancel_Click" Width="80" />
+                                                </StackPanel>
+                                            </StackPanel>
                                         </Flyout>
                                     </Button.Flyout>
                                 </Button>
                                 <TextBox x:Name="TermBgBox" Visibility="Collapsed" TextChanged="ColorBox_TextChanged" />
-
+                                
                                 <!-- Font Name and Size -->
                                 <TextBlock Text="Font:" Grid.Row="4" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
                                 <Grid Grid.Row="4" Grid.Column="1" ColumnSpacing="8">

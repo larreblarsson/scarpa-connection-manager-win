@@ -16,17 +16,27 @@ namespace ScarpaConnectionManager.Services;
 public class JumpTunnel : IDisposable
 {
     private int _disposed;
+    private volatile string? _lastForwardError;
 
     public SshClient JumpClient { get; }
     public ForwardedPortLocal ForwardedPort { get; }
     public string LocalHost { get; }
     public uint LocalPort => ForwardedPort.BoundPort;
+    public string? LastForwardError => _lastForwardError;
+    public bool IsHealthy => Volatile.Read(ref _disposed) == 0
+                             && JumpClient.IsConnected
+                             && ForwardedPort.IsStarted;
 
     public JumpTunnel(SshClient jumpClient, ForwardedPortLocal forwardedPort, string localHost)
     {
         JumpClient = jumpClient;
         ForwardedPort = forwardedPort;
         LocalHost = localHost;
+    }
+
+    internal void RecordForwardException(Exception ex)
+    {
+        _lastForwardError = ex.InnerException?.Message ?? ex.Message;
     }
 
     public void Dispose()
@@ -65,6 +75,10 @@ public sealed class JumpTunnelChain : IDisposable
 
     public string LocalHost => _tunnels[^1].LocalHost;
     public uint LocalPort => _tunnels[^1].LocalPort;
+    public bool IsHealthy => Volatile.Read(ref _disposed) == 0 && _tunnels.All(t => t.IsHealthy);
+    public string? LastForwardError => _tunnels
+        .Select(t => t.LastForwardError)
+        .LastOrDefault(err => !string.IsNullOrWhiteSpace(err));
 
     public JumpTunnelChain(IReadOnlyList<JumpTunnel> tunnels)
     {
@@ -285,8 +299,17 @@ public static class JumpServerService
 
             if (tunnel == null || !string.IsNullOrEmpty(error))
             {
+                string? upstreamForwardErr = established
+                    .Select(t => t.LastForwardError)
+                    .LastOrDefault(err => !string.IsNullOrWhiteSpace(err));
+
                 DisposeAll(established);
-                return (null, error ?? $"Jump host #{i + 1} ({hop.Host}) failed.");
+
+                string detailedError = !string.IsNullOrWhiteSpace(upstreamForwardErr)
+                    ? $"{error} (Jump tunnel forward error: {upstreamForwardErr})"
+                    : (error ?? $"Jump host #{i + 1} ({hop.Host}) failed.");
+
+                return (null, detailedError);
             }
 
             established.Add(tunnel);
@@ -373,7 +396,11 @@ public static class JumpServerService
                 return (null, $"Jump host #{hopNumber} ({username}@{hop.Host}) auth setup failed: {ex.Message}");
             }
 
-            var client = new SshClient(connectionInfo);
+            var client = new SshClient(connectionInfo)
+            {
+                KeepAliveInterval = TimeSpan.FromSeconds(15)
+            };
+
             if (dispatcher != null && xamlRoot != null)
             {
                 client.HostKeyReceived += (_, e) =>
@@ -411,18 +438,26 @@ public static class JumpServerService
             try
             {
                 localPort = new ForwardedPortLocal("127.0.0.1", 0, forwardToHost, (uint)forwardToPort);
+                var tunnel = new JumpTunnel(client, localPort, "127.0.0.1");
 
                 localPort.Exception += (_, e) =>
                 {
+                    tunnel.RecordForwardException(e.Exception);
                     Debug.WriteLine($"[JumpTunnel #{hopNumber} ERROR] {e.Exception.Message}");
                 };
 
                 client.AddForwardedPort(localPort);
                 localPort.Start();
 
+                if (!client.IsConnected || !localPort.IsStarted || localPort.BoundPort == 0)
+                {
+                    tunnel.Dispose();
+                    return (null, $"Jump host #{hopNumber} ({username}@{hop.Host}) failed to start port forwarding.");
+                }
+
                 Debug.WriteLine($"[JumpServerService] Hop #{hopNumber} tunnel active on 127.0.0.1:{localPort.BoundPort} -> {forwardToHost}:{forwardToPort}");
 
-                return (new JumpTunnel(client, localPort, "127.0.0.1"), null);
+                return (tunnel, null);
             }
             catch (Exception ex)
             {
@@ -486,7 +521,7 @@ public static class JumpServerService
 
         return new ConnectionInfo(connectHost, connectPort, username, authMethods.ToArray())
         {
-            Timeout = TimeSpan.FromSeconds(15)
+            Timeout = TimeSpan.FromSeconds(30)
         };
     }
 }

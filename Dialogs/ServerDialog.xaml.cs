@@ -21,6 +21,10 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
     public bool Saved { get; private set; } = false;
 
     private bool _isColorUpdating = false;
+    private string _savedPickerHex = "";
+    private int _savedSchemeIndex = 0;
+    private bool _colorPickerConfirmed = false;
+    private readonly HashSet<Microsoft.UI.Xaml.Controls.Primitives.ColorSpectrum> _hookedSpectrums = new();
     private bool _isUpdatingAntiIdle = false;
     private bool _isDialogOpen = false;
     private TaskCompletionSource<bool>? _tcs;
@@ -994,6 +998,160 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         {
             _isColorUpdating = false;
         }
+    }
+
+    private void BeginColorPick(TextBox sourceBox, Microsoft.UI.Xaml.Shapes.Rectangle preview, TextBlock hexLabel, ColorPicker picker)
+    {
+        _savedPickerHex = sourceBox.Text;
+        _savedSchemeIndex = ColorSchemeBox.SelectedIndex;
+        _colorPickerConfirmed = false;
+
+        _isColorUpdating = true;
+        try
+        {
+            UpdateColorPreview(sourceBox.Text, preview, hexLabel, picker);
+        }
+        finally
+        {
+            _isColorUpdating = false;
+        }
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+
+            var nested = FindDescendant<T>(child);
+            if (nested != null) return nested;
+        }
+        return null;
+    }
+
+    private static Windows.UI.Color HsvToColor(double h, double s, double v)
+    {
+        h = ((h % 360) + 360) % 360;
+        s = Math.Clamp(s, 0, 1);
+        v = Math.Clamp(v, 0, 1);
+
+        double c = v * s;
+        double x = c * (1 - Math.Abs((h / 60.0) % 2 - 1));
+        double m = v - c;
+
+        double r1, g1, b1;
+        if (h < 60) { r1 = c; g1 = x; b1 = 0; }
+        else if (h < 120) { r1 = x; g1 = c; b1 = 0; }
+        else if (h < 180) { r1 = 0; g1 = c; b1 = x; }
+        else if (h < 240) { r1 = 0; g1 = x; b1 = c; }
+        else if (h < 300) { r1 = x; g1 = 0; b1 = c; }
+        else { r1 = c; g1 = 0; b1 = x; }
+
+        byte r = (byte)Math.Round((r1 + m) * 255);
+        byte g = (byte)Math.Round((g1 + m) * 255);
+        byte b = (byte)Math.Round((b1 + m) * 255);
+        return Windows.UI.Color.FromArgb(255, r, g, b);
+    }
+
+    private void EndColorPick(TextBox sourceBox, Microsoft.UI.Xaml.Shapes.Rectangle preview, TextBlock hexLabel, ColorPicker picker)
+    {
+        if (_colorPickerConfirmed) return;
+
+        _isColorUpdating = true;
+        try
+        {
+            sourceBox.Text = _savedPickerHex;
+            ColorSchemeBox.SelectedIndex = _savedSchemeIndex;
+            UpdateColorPreview(sourceBox.Text, preview, hexLabel, picker);
+            UpdateTerminalPreview();
+        }
+        finally
+        {
+            _isColorUpdating = false;
+        }
+    }
+
+    private void TermFgFlyout_Opening(object sender, object e)
+        => BeginColorPick(TermFgBox, TermFgPreview, TermFgHexLabel, TermFgPicker);
+
+    private void TermFgFlyout_Opened(object sender, object e)
+        => EnsureSpectrumAutoBrightness(TermFgPicker);
+
+    private void TermFgFlyout_Closed(object sender, object e)
+        => EndColorPick(TermFgBox, TermFgPreview, TermFgHexLabel, TermFgPicker);
+
+    private void TermFgOk_Click(object sender, RoutedEventArgs e)
+    {
+        _colorPickerConfirmed = true;
+        TermFgFlyout.Hide();
+    }
+
+    private void TermFgCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _colorPickerConfirmed = false;
+        TermFgFlyout.Hide();
+    }
+
+    private void TermBgFlyout_Opening(object sender, object e)
+        => BeginColorPick(TermBgBox, TermBgPreview, TermBgHexLabel, TermBgPicker);
+
+    private void TermBgFlyout_Opened(object sender, object e)
+        => EnsureSpectrumAutoBrightness(TermBgPicker);
+
+    private void TermBgFlyout_Closed(object sender, object e)
+        => EndColorPick(TermBgBox, TermBgPreview, TermBgHexLabel, TermBgPicker);
+
+    private void TermBgOk_Click(object sender, RoutedEventArgs e)
+    {
+        _colorPickerConfirmed = true;
+        TermBgFlyout.Hide();
+    }
+
+    private void TermBgCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _colorPickerConfirmed = false;
+        TermBgFlyout.Hide();
+    }
+
+    private void EnsureSpectrumAutoBrightness(ColorPicker picker)
+    {
+        var spectrum = FindDescendant<Microsoft.UI.Xaml.Controls.Primitives.ColorSpectrum>(picker);
+        if (spectrum == null || !_hookedSpectrums.Add(spectrum)) return;
+
+        var brightnessSlider = FindDescendant<Slider>(picker);
+
+        void LiftFromBlackAtPointer(PointerRoutedEventArgs e)
+        {
+            if (picker.Color.R != 0 || picker.Color.G != 0 || picker.Color.B != 0)
+                return;
+
+            var pos = e.GetCurrentPoint(spectrum).Position;
+            double width = Math.Max(1.0, spectrum.ActualWidth);
+            double height = Math.Max(1.0, spectrum.ActualHeight);
+
+            double h = Math.Clamp(pos.X / width, 0.0, 1.0) * 360.0;
+            double s = 1.0 - Math.Clamp(pos.Y / height, 0.0, 1.0);
+
+            if (brightnessSlider != null && brightnessSlider.Value <= 0)
+                brightnessSlider.Value = 100;
+
+            picker.Color = HsvToColor(h, s, 1.0);
+        }
+
+        spectrum.AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler((_, e) => LiftFromBlackAtPointer(e)),
+            handledEventsToo: true);
+
+        spectrum.AddHandler(
+            UIElement.PointerMovedEvent,
+            new PointerEventHandler((_, e) =>
+            {
+                if (e.Pointer.IsInContact) LiftFromBlackAtPointer(e);
+            }),
+            handledEventsToo: true);
     }
 
     private void TermFont_Changed(object sender, SelectionChangedEventArgs e)

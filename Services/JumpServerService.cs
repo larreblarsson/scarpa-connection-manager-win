@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -95,6 +94,8 @@ public sealed class JumpTunnelChain : IDisposable
     public uint LocalPort => _tunnels[^1].LocalPort;
     public string FinalTargetHost { get; }
     public int FinalTargetPort { get; }
+    public SshClient LastHopClient => _tunnels[^1].JumpClient;
+    public string LastHopHost => _tunnels[^1].HopHost;
     public bool IsHealthy => Volatile.Read(ref _disposed) == 0 && _tunnels.All(t => t.IsHealthy);
     public string? LastForwardError => _tunnels
         .Select(t => t.LastForwardError)
@@ -108,46 +109,6 @@ public sealed class JumpTunnelChain : IDisposable
         _tunnels = tunnels;
         FinalTargetHost = finalTargetHost;
         FinalTargetPort = finalTargetPort;
-    }
-
-    public string DiagnoseLastHop()
-    {
-        var sb = new StringBuilder();
-        foreach (var t in _tunnels)
-        {
-            sb.AppendLine($"  Hop #{t.HopIndex} ({t.HopHost} -> {t.ForwardToHost}:{t.ForwardToPort}): Connected={t.JumpClient.IsConnected}, ForwardStarted={t.ForwardedPort.IsStarted}, Bound={t.LocalHost}:{t.LocalPort}, LastErr={t.LastForwardError ?? "none"}");
-        }
-
-        var lastHop = _tunnels[^1];
-        if (lastHop.JumpClient.IsConnected)
-        {
-            try
-            {
-                string safeHost = FinalTargetHost.Replace("'", "'\\''");
-                int safePort = FinalTargetPort;
-                string probeCmd =
-                    $"sh -c '" +
-                    $"echo \"--- ssh -v test ---\"; " +
-                    $"ssh -v -p {safePort} -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=no {safeHost} exit 2>&1 | grep -E \"Connecting to|Connection established|Authentications that can continue|Offering|Authenticated|Permission denied|closed by|refused|prohibited|ProxyCommand\"; " +
-                    $"echo \"--- sshd_config ---\"; " +
-                    $"grep -hiE \"AllowTcpForwarding|PermitOpen|DisableForwarding|Match\" /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>&1 || true" +
-                    $"'";
-
-                using var cmd = lastHop.JumpClient.CreateCommand(probeCmd);
-                cmd.CommandTimeout = TimeSpan.FromSeconds(8);
-                string output = cmd.Execute().Trim();
-                foreach (var line in output.Split('\n'))
-                {
-                    sb.AppendLine($"  [Hop #{lastHop.HopIndex}] {line.TrimEnd('\r')}");
-                }
-            }
-            catch (Exception ex)
-            {
-                sb.AppendLine($"  Hop #{lastHop.HopIndex} probe failed: {ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        return sb.ToString().TrimEnd();
     }
 
     public void Dispose()
@@ -165,13 +126,6 @@ public sealed class JumpTunnelChain : IDisposable
 
 public static class JumpServerService
 {
-    private static void EmitTrace(Action<string>? traceLog, string message)
-    {
-        string stamped = $"[{DateTime.Now:HH:mm:ss.fff}] {message}";
-        Debug.WriteLine($"[JumpServerService] {stamped}");
-        traceLog?.Invoke(stamped);
-    }
-
     public static List<ServerConfig> ResolveJumpChain(ServerConfig target, IEnumerable<ServerConfig> allServers)
     {
         var chain = new List<ServerConfig>();
@@ -195,10 +149,7 @@ public static class JumpServerService
             }
 
             if (chain.Count > 0)
-            {
-                Debug.WriteLine($"[JumpServerService] Resolved {chain.Count} inline jump host(s).");
                 return chain;
-            }
         }
 
         // 2. Fallback: referenced JumpServerId chain in allServers (with cycle & self-loop protection)
@@ -241,22 +192,14 @@ public static class JumpServerService
         Func<ServerConfig, string, string?>? promptCallback = null,
         CancellationToken cancellationToken = default,
         DispatcherQueue? dispatcher = null,
-        XamlRoot? xamlRoot = null,
-        Action<string>? traceLog = null)
+        XamlRoot? xamlRoot = null)
     {
-        EmitTrace(traceLog, $"Preparing connection for '{cfg.Name}' -> target '{cfg.Host}:{(cfg.Port > 0 ? cfg.Port : 22)}' (User='{cfg.User}', Auth='{cfg.AuthMethod}')");
-
         if (string.IsNullOrWhiteSpace(cfg.Host))
             return (cfg, null, "Target host address is required.");
 
         var jumpChain = ResolveJumpChain(cfg, allServers);
         if (jumpChain.Count == 0)
-        {
-            EmitTrace(traceLog, "No jump hosts configured; connecting directly.");
             return (cfg, null, null);
-        }
-
-        EmitTrace(traceLog, $"Resolved {jumpChain.Count} jump hop(s): {string.Join(" -> ", jumpChain.Select(h => $"{h.Username}@{h.Host}:{h.Port}"))} -> {cfg.Host.Trim()}:{(cfg.Port > 0 ? cfg.Port : 22)}");
 
         int targetPort = cfg.Port > 0 ? cfg.Port : 22;
         var (tunnelChain, error) = await TryEstablishTunnelChainAsync(
@@ -266,8 +209,7 @@ public static class JumpServerService
             promptCallback,
             cancellationToken,
             dispatcher,
-            xamlRoot,
-            traceLog);
+            xamlRoot);
 
         if (tunnelChain == null || !string.IsNullOrEmpty(error))
         {
@@ -287,8 +229,6 @@ public static class JumpServerService
             else
                 targetConfig.JumpHosts.Clear();
         }
-
-        EmitTrace(traceLog, $"Tunnel chain ready. Redirecting final SSH client to {targetConfig.Host}:{targetConfig.Port}");
 
         return (targetConfig, tunnelChain, null);
     }
@@ -321,8 +261,7 @@ public static class JumpServerService
         Func<ServerConfig, string, string?>? promptCallback = null,
         CancellationToken cancellationToken = default,
         DispatcherQueue? dispatcher = null,
-        XamlRoot? xamlRoot = null,
-        Action<string>? traceLog = null)
+        XamlRoot? xamlRoot = null)
     {
         if (jumpChain == null || jumpChain.Count == 0)
             return (null, "Jump chain cannot be empty.");
@@ -356,8 +295,6 @@ public static class JumpServerService
                 ? finalTargetPort
                 : (jumpChain[i + 1].Port > 0 ? jumpChain[i + 1].Port : 22);
 
-            EmitTrace(traceLog, $"Hop #{i + 1}/{jumpChain.Count}: connecting to {hop.Username}@{hop.Host} via {connectHost}:{connectPort}, forwarding to {forwardToHost}:{forwardToPort}...");
-
             var (tunnel, error) = await EstablishSingleHopAsync(
                 hop,
                 connectHost,
@@ -369,8 +306,7 @@ public static class JumpServerService
                 promptCallback: promptCallback,
                 cancellationToken: cancellationToken,
                 dispatcher: dispatcher,
-                xamlRoot: xamlRoot,
-                traceLog: traceLog);
+                xamlRoot: xamlRoot);
 
             if (tunnel == null || !string.IsNullOrEmpty(error))
             {
@@ -384,7 +320,6 @@ public static class JumpServerService
                     ? $"{error} (Jump tunnel forward error: {upstreamForwardErr})"
                     : (error ?? $"Jump host #{i + 1} ({hop.Host}) failed.");
 
-                EmitTrace(traceLog, $"Hop #{i + 1} failed: {detailedError}");
                 return (null, detailedError);
             }
 
@@ -446,8 +381,7 @@ public static class JumpServerService
         Func<ServerConfig, string, string?>? promptCallback,
         CancellationToken cancellationToken = default,
         DispatcherQueue? dispatcher = null,
-        XamlRoot? xamlRoot = null,
-        Action<string>? traceLog = null)
+        XamlRoot? xamlRoot = null)
     {
         return await Task.Run<(JumpTunnel? Tunnel, string? Error)>(() =>
         {
@@ -517,22 +451,8 @@ public static class JumpServerService
                 localPort = new ForwardedPortLocal("127.0.0.1", 0, forwardToHost, (uint)forwardToPort);
                 var tunnel = new JumpTunnel(hopNumber, hop.Host, forwardToHost, forwardToPort, client, localPort, "127.0.0.1");
 
-                client.ErrorOccurred += (_, e) =>
-                {
-                    tunnel.RecordForwardException(e.Exception);
-                    EmitTrace(traceLog, $"Hop #{hopNumber} SshClient.ErrorOccurred: {e.Exception.GetType().Name}: {e.Exception.Message}");
-                };
-
-                localPort.RequestReceived += (_, e) =>
-                {
-                    EmitTrace(traceLog, $"Hop #{hopNumber} tunnel accepted local connection from {e.OriginatorHost}:{e.OriginatorPort} -> opening channel to {forwardToHost}:{forwardToPort}");
-                };
-
-                localPort.Exception += (_, e) =>
-                {
-                    tunnel.RecordForwardException(e.Exception);
-                    EmitTrace(traceLog, $"Hop #{hopNumber} ForwardedPortLocal.Exception: {e.Exception.GetType().Name}: {e.Exception.Message}");
-                };
+                client.ErrorOccurred += (_, e) => tunnel.RecordForwardException(e.Exception);
+                localPort.Exception += (_, e) => tunnel.RecordForwardException(e.Exception);
 
                 client.AddForwardedPort(localPort);
                 localPort.Start();
@@ -542,8 +462,6 @@ public static class JumpServerService
                     tunnel.Dispose();
                     return (null, $"Jump host #{hopNumber} ({username}@{hop.Host}) failed to start port forwarding.");
                 }
-
-                EmitTrace(traceLog, $"Hop #{hopNumber} connected (Server='{client.ConnectionInfo.ServerVersion}') and bound 127.0.0.1:{localPort.BoundPort} -> {forwardToHost}:{forwardToPort}");
 
                 return (tunnel, null);
             }

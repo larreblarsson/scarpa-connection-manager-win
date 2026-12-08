@@ -28,10 +28,10 @@ public sealed partial class TerminalControl : UserControl
         typeof(ShellStream).GetProperty("Channel", BindingFlags.NonPublic | BindingFlags.Instance);
 
     private SshClient? _sshClient;
+    private bool _ownsSshClient = true;
     private ShellStream? _shellStream;
     private readonly IDisposable? _jumpTunnel;
-    private readonly IReadOnlyList<string>? _initialJumpTrace;
-    
+
     private readonly object _logLock = new();
     private StreamWriter? _logWriter;
     private bool _logTimestamps;
@@ -50,12 +50,11 @@ public sealed partial class TerminalControl : UserControl
     private TaskCompletionSource<bool>? _expectTcs;
     private readonly StringBuilder _loginBuffer = new();
 
-    public TerminalControl(ServerConfig cfg, string? logPath, IDisposable? jumpTunnel = null, IReadOnlyList<string>? initialJumpTrace = null)
+    public TerminalControl(ServerConfig cfg, string? logPath, IDisposable? jumpTunnel = null)
     {
         this.InitializeComponent();
         _config = cfg;
         _jumpTunnel = jumpTunnel;
-        _initialJumpTrace = initialJumpTrace;
 
         if (cfg.LoggingEnabled && !string.IsNullOrWhiteSpace(logPath))
         {
@@ -499,17 +498,12 @@ public sealed partial class TerminalControl : UserControl
         SendToTerminal($"\r\n\x1b[36m[Jump Debug] {message}\x1b[0m");
     }
 
+    private static string QuotePosixShellArg(string value) =>
+        "'" + value.Replace("'", "'\\''") + "'";
+
     private void StartSshSession(ServerConfig cfg)
     {
         var token = _sessionCts.Token;
-
-        if (_initialJumpTrace != null)
-        {
-            foreach (var line in _initialJumpTrace)
-            {
-                WriteJumpDebugLine(line);
-            }
-        }
 
         Task.Run(async () =>
         {
@@ -518,13 +512,9 @@ public sealed partial class TerminalControl : UserControl
                 if (token.IsCancellationRequested || _isClosed) return;
 
                 var jumpChain = _jumpTunnel as JumpTunnelChain;
-                if (jumpChain != null)
-                {
-                    WriteJumpDebugLine($"[{DateTime.Now:HH:mm:ss.fff}] TerminalControl connecting to {cfg.Host}:{cfg.Port} (User='{cfg.User}', Auth='{cfg.AuthMethod}')");
-                }
-
                 string username = string.IsNullOrWhiteSpace(cfg.User) ? "root" : cfg.User;
                 var authMethods = new List<AuthenticationMethod>();
+                string? resolvedPassword = null;
 
                 if (cfg.AuthMethod == "key_file" && !string.IsNullOrWhiteSpace(cfg.KeyFile))
                 {
@@ -544,13 +534,13 @@ public sealed partial class TerminalControl : UserControl
                 }
                 else
                 {
-                    string? pass = cfg.AuthMethod == "ask"
+                    resolvedPassword = cfg.AuthMethod == "ask"
                         ? PromptForSecret($"Enter password for {username}@{_config.Name}:")
                         : cfg.Password?.ToPlainString();
 
-                    if (!string.IsNullOrEmpty(pass))
+                    if (!string.IsNullOrEmpty(resolvedPassword))
                     {
-                        authMethods.Add(new PasswordAuthenticationMethod(username, pass));
+                        authMethods.Add(new PasswordAuthenticationMethod(username, resolvedPassword));
                     }
                     else
                     {
@@ -562,9 +552,9 @@ public sealed partial class TerminalControl : UserControl
                     {
                         foreach (var prompt in e.Prompts)
                         {
-                            if (!string.IsNullOrEmpty(pass))
+                            if (!string.IsNullOrEmpty(resolvedPassword))
                             {
-                                prompt.Response = pass;
+                                prompt.Response = resolvedPassword;
                             }
                             else
                             {
@@ -578,78 +568,59 @@ public sealed partial class TerminalControl : UserControl
                     authMethods.Add(kbdAuth);
                 }
 
-                int maxAttempts = jumpChain != null ? 3 : 1;
-                SshClient? connectedClient = null;
-
-                for (int attempt = 1; attempt <= maxAttempts; attempt++)
+                if (jumpChain != null && !jumpChain.IsHealthy)
                 {
-                    if (token.IsCancellationRequested || _isClosed) return;
+                    string reason = jumpChain.LastForwardError ?? "Jump host connection dropped.";
+                    throw new InvalidOperationException($"Jump tunnel disconnected: {reason}");
+                }
 
-                    if (jumpChain != null && !jumpChain.IsHealthy)
+                var connectionInfo = new ConnectionInfo(cfg.Host, cfg.Port > 0 ? cfg.Port : 22, username, authMethods.ToArray())
+                {
+                    Timeout = TimeSpan.FromSeconds(30)
+                };
+
+                var candidate = new SshClient(connectionInfo)
+                {
+                    KeepAliveInterval = TimeSpan.FromSeconds(15)
+                };
+
+                using var cancelReg = token.Register(() =>
+                {
+                    try { candidate.Dispose(); } catch { }
+                });
+
+                bool useBastionShellFallback = false;
+
+                try
+                {
+                    candidate.Connect();
+                    if (token.IsCancellationRequested || _isClosed)
                     {
-                        string reason = jumpChain.LastForwardError ?? "Jump host connection dropped.";
-                        throw new InvalidOperationException($"Jump tunnel disconnected: {reason}");
+                        candidate.Dispose();
+                        return;
                     }
 
-                    var connectionInfo = new ConnectionInfo(cfg.Host, cfg.Port > 0 ? cfg.Port : 22, username, authMethods.ToArray())
-                    {
-                        Timeout = TimeSpan.FromSeconds(30)
-                    };
+                    _ownsSshClient = true;
+                    _sshClient = candidate;
+                }
+                catch (Exception ex) when (jumpChain != null && !token.IsCancellationRequested && !_isClosed)
+                {
+                    try { candidate.Dispose(); } catch { }
+                    await Task.Delay(50, token);
 
-                    var candidate = new SshClient(connectionInfo)
-                    {
-                        KeepAliveInterval = TimeSpan.FromSeconds(15)
-                    };
+                    bool isTunnelStreamBlocked =
+                        ex.Message.Contains("identification string", StringComparison.OrdinalIgnoreCase) ||
+                        ex is System.Net.Sockets.SocketException ||
+                        ex.InnerException is System.Net.Sockets.SocketException;
 
-                    using var cancelReg = token.Register(() =>
+                    if (isTunnelStreamBlocked && jumpChain.LastHopClient.IsConnected)
                     {
-                        try { candidate.Dispose(); } catch { }
-                    });
-
-                    try
-                    {
-                        candidate.Connect();
-                        if (token.IsCancellationRequested || _isClosed)
-                        {
-                            candidate.Dispose();
-                            return;
-                        }
-
-                        connectedClient = candidate;
-                        break;
+                        useBastionShellFallback = true;
+                        SendToTerminal($"\r\n\x1b[33m[Jump Tunnel] Bastion {jumpChain.LastHopHost} closed direct-tcpip stream — hopping via interactive SSH...\x1b[0m\r\n");
                     }
-                    catch (Exception ex) when (attempt < maxAttempts && !token.IsCancellationRequested && !_isClosed)
+                    else
                     {
-                        try { candidate.Dispose(); } catch { }
-                        await Task.Delay(60, token);
-
-                        string? forwardErr = jumpChain?.LastForwardError;
-                        bool isPermanentPolicyBlock = !string.IsNullOrWhiteSpace(forwardErr) &&
-                            forwardErr.Contains("administratively prohibited", StringComparison.OrdinalIgnoreCase);
-
-                        bool isTransientBannerOrSocketDrop =
-                            ex.Message.Contains("identification string", StringComparison.OrdinalIgnoreCase) ||
-                            ex is System.Net.Sockets.SocketException ||
-                            ex.InnerException is System.Net.Sockets.SocketException;
-
-                        if (isPermanentPolicyBlock || !isTransientBannerOrSocketDrop)
-                        {
-                            if (!string.IsNullOrWhiteSpace(forwardErr))
-                                throw new InvalidOperationException($"{ex.Message} (Jump tunnel: {forwardErr})", ex);
-                            throw;
-                        }
-
-                        string detail = string.IsNullOrWhiteSpace(forwardErr) ? "" : $" ({forwardErr})";
-                        SendToTerminal($"\r\n\x1b[33m[Jump Tunnel] Target closed stream before SSH banner{detail} — retrying ({attempt}/{maxAttempts - 1})...\x1b[0m\r\n");
-
-                        await Task.Delay(750 * attempt, token);
-                    }
-                    catch (Exception ex)
-                    {
-                        try { candidate.Dispose(); } catch { }
-                        try { await Task.Delay(60, token); } catch { }
-
-                        string? forwardErr = jumpChain?.LastForwardError;
+                        string? forwardErr = jumpChain.LastForwardError;
                         if (!string.IsNullOrWhiteSpace(forwardErr) &&
                             !ex.Message.Contains(forwardErr, StringComparison.OrdinalIgnoreCase))
                         {
@@ -659,10 +630,29 @@ public sealed partial class TerminalControl : UserControl
                     }
                 }
 
-                if (connectedClient == null)
-                    return;
+                if (useBastionShellFallback && jumpChain != null)
+                {
+                    // Borrow the connected last-hop SshClient; _jumpTunnel owns its lifecycle
+                    _ownsSshClient = false;
+                    _sshClient = jumpChain.LastHopClient;
 
-                _sshClient = connectedClient;
+                    _shellStream = _sshClient.CreateShellStream("xterm", _termCols, _termRows, 800, 600, 1024);
+
+                    string targetSpec = $"{username}@{jumpChain.FinalTargetHost}";
+                    string hopCommand = $"exec ssh -tt -p {jumpChain.FinalTargetPort} {QuotePosixShellArg(targetSpec)}\n";
+                    var cmdBytes = Encoding.UTF8.GetBytes(hopCommand);
+                    _shellStream.Write(cmdBytes, 0, cmdBytes.Length);
+                    _shellStream.Flush();
+
+                    StartAntiIdle(cfg);
+
+                    _ = ReadStreamAsync(token);
+                    _ = RunPostLoginAutomationAsync(cfg, token);
+                    return;
+                }
+
+                if (_sshClient == null)
+                    return;
 
                 if (cfg.PortForwardRules != null)
                 {
@@ -709,23 +699,9 @@ public sealed partial class TerminalControl : UserControl
             {
                 if (!token.IsCancellationRequested && !_isClosed)
                 {
-                    if (_jumpTunnel is JumpTunnelChain failedChain)
-                    {
-                        WriteJumpDebugLine($"[{DateTime.Now:HH:mm:ss.fff}] Final connect exception ({ex.GetType().FullName}): {ex.Message}");
-                        if (ex.InnerException != null)
-                            WriteJumpDebugLine($"[{DateTime.Now:HH:mm:ss.fff}] Inner exception ({ex.InnerException.GetType().FullName}): {ex.InnerException.Message}");
-
-                        string diag = failedChain.DiagnoseLastHop();
-                        foreach (var diagLine in diag.Split('\n'))
-                        {
-                            WriteJumpDebugLine(diagLine.TrimEnd('\r'));
-                        }
-                    }
-
                     SendToTerminal($"\r\n\x1b[31mConnection failed: {ex.Message}\x1b[0m\r\n");
                 }
             }
-
         }, token);
     }
 
@@ -1017,12 +993,15 @@ public sealed partial class TerminalControl : UserControl
         }
 
         try { _shellStream?.Dispose(); } catch { }
-        try
+        if (_ownsSshClient)
         {
-            if (_sshClient != null && _sshClient.IsConnected) _sshClient.Disconnect();
-            _sshClient?.Dispose();
+            try
+            {
+                if (_sshClient != null && _sshClient.IsConnected) _sshClient.Disconnect();
+                _sshClient?.Dispose();
+            }
+            catch { }
         }
-        catch { }
 
         try { _antiIdleCts.Dispose(); } catch { }
         try { _sessionCts.Dispose(); } catch { }

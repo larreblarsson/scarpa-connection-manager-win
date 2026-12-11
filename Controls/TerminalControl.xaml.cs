@@ -395,9 +395,12 @@ public sealed partial class TerminalControl : UserControl
             ? "selectionBackground: 'rgba(0, 0, 0, 0.25)',"
             : "selectionBackground: 'rgba(255, 255, 255, 0.28)',";
 
-        string thumbActive = isLight ? "rgba(0, 0, 0, 0.32)" : "rgba(255, 255, 255, 0.32)";
-        string thumbHover = isLight ? "rgba(0, 0, 0, 0.52)" : "rgba(255, 255, 255, 0.52)";
-        string thumbInactive = isLight ? "rgba(0, 0, 0, 0.18)" : "rgba(255, 255, 255, 0.20)";
+        string thumbIdle = isLight ? "rgba(0, 0, 0, 0.30)" : "rgba(255, 255, 255, 0.30)";
+        string thumbInactive = isLight ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.18)";
+        string thumbHover = isLight ? "rgba(0, 0, 0, 0.50)" : "rgba(255, 255, 255, 0.50)";
+        string thumbDrag = isLight ? "rgba(0, 0, 0, 0.68)" : "rgba(255, 255, 255, 0.68)";
+        string trackHover = isLight ? "rgba(0, 0, 0, 0.06)" : "rgba(255, 255, 255, 0.09)";
+        string arrowColor = isLight ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.55)";
         string colorScheme = isLight ? "light" : "dark";
         string activeClassJs = isWindowActive ? "true" : "false";
 
@@ -407,18 +410,27 @@ public sealed partial class TerminalControl : UserControl
 
         string layoutAndScrollbarCss = $@"
         document.documentElement.style.colorScheme = '{colorScheme}';
+        document.documentElement.style.setProperty('--sb-thumb-inactive', '{thumbInactive}');
+        document.documentElement.style.setProperty('--sb-thumb-idle', '{thumbIdle}');
+        document.documentElement.style.setProperty('--sb-thumb-hover', '{thumbHover}');
+        document.documentElement.style.setProperty('--sb-thumb-drag', '{thumbDrag}');
+        document.documentElement.style.setProperty('--sb-track-hover', '{trackHover}');
+        document.documentElement.style.setProperty('--sb-arrow', '{arrowColor}');
+
         document.body.style.backgroundColor = {safeBg};
         document.body.style.margin = '0';
         document.body.style.padding = '0';
+        document.body.style.overflow = 'hidden';
         document.body.classList.toggle('window-active', {activeClassJs});
 
         if (term.element) {{
+            term.element.style.padding = '0';
+            term.element.style.margin = '0';
             if (term.element.parentElement) {{
-                term.element.parentElement.style.padding = '0';
+                term.element.parentElement.style.boxSizing = 'border-box';
+                term.element.parentElement.style.padding = '4px 12px 4px 6px';
                 term.element.parentElement.style.margin = '0';
             }}
-            term.element.style.boxSizing = 'border-box';
-            term.element.style.padding = '4px 0 4px 6px';
         }}
 
         let sbStyle = document.getElementById('scarpa-scrollbar-style');
@@ -427,41 +439,171 @@ public sealed partial class TerminalControl : UserControl
             sbStyle.id = 'scarpa-scrollbar-style';
             document.head.appendChild(sbStyle);
         }}
-        sbStyle.textContent = `
-            .xterm-viewport::-webkit-scrollbar {{
-                width: 10px;
-                background: transparent;
-            }}
-            .xterm-viewport::-webkit-scrollbar-track {{
-                background: transparent;
-            }}
-            .xterm-viewport::-webkit-scrollbar-button {{
-                display: none;
-                width: 0;
-                height: 0;
-            }}
-            .xterm-viewport::-webkit-scrollbar-thumb {{
-                background-color: {thumbInactive};
-                background-clip: content-box;
-                border-radius: 999px;
-                border-top: 2px solid transparent;
-                border-bottom: 2px solid transparent;
-                border-left: 6px solid transparent;
-                border-right: 1px solid transparent;
-            }}
-            body.window-active .xterm-viewport::-webkit-scrollbar-thumb {{
-                background-color: {thumbActive};
-                border-top: 2px solid transparent;
-                border-bottom: 2px solid transparent;
-                border-left: 2px solid transparent;
-                border-right: 2px solid transparent;
-            }}
-            body.window-active .xterm-viewport::-webkit-scrollbar-thumb:hover {{
-                background-color: {thumbHover};
-                border-left: 1px solid transparent;
-                border-right: 1px solid transparent;
-            }}
-        `;
+        sbStyle.textContent =
+            '.xterm-viewport::-webkit-scrollbar {{ display: none; width: 0; height: 0; }}' +
+            '.xterm-viewport {{ scrollbar-width: none; }}' +
+            '#scarpa-scrollbar {{' +
+            '  position: fixed; top: 2px; right: 1px; bottom: 2px; width: 12px;' +
+            '  z-index: 50; user-select: none; display: none;' +
+            '}}' +
+            '#scarpa-sb-track {{' +
+            '  position: absolute; inset: 0; border-radius: 6px;' +
+            '  background: transparent; transition: background-color 0.14s ease;' +
+            '}}' +
+            '#scarpa-scrollbar:hover #scarpa-sb-track,' +
+            '#scarpa-scrollbar.dragging #scarpa-sb-track {{' +
+            '  background: var(--sb-track-hover);' +
+            '}}' +
+            '.scarpa-sb-btn {{' +
+            '  position: absolute; left: 0; right: 0; height: 14px;' +
+            '  display: flex; align-items: center; justify-content: center;' +
+            '  color: var(--sb-arrow); font-size: 8px; line-height: 1;' +
+            '  opacity: 0; transition: opacity 0.14s ease; cursor: default;' +
+            '}}' +
+            '#scarpa-sb-up {{ top: 0; }}' +
+            '#scarpa-sb-down {{ bottom: 0; }}' +
+            '#scarpa-scrollbar:hover .scarpa-sb-btn,' +
+            '#scarpa-scrollbar.dragging .scarpa-sb-btn {{' +
+            '  opacity: 1;' +
+            '}}' +
+            '#scarpa-sb-thumb {{' +
+            '  position: absolute; right: 2px; width: 2px; min-height: 24px;' +
+            '  border-radius: 999px; background-color: var(--sb-thumb-inactive);' +
+            '  transition: width 0.14s ease, background-color 0.14s ease;' +
+            '}}' +
+            'body.window-active #scarpa-sb-thumb {{' +
+            '  width: 3px; background-color: var(--sb-thumb-idle);' +
+            '}}' +
+            '#scarpa-scrollbar:hover #scarpa-sb-thumb {{' +
+            '  width: 7px; background-color: var(--sb-thumb-hover);' +
+            '}}' +
+            '#scarpa-scrollbar.dragging #scarpa-sb-thumb {{' +
+            '  width: 7px; background-color: var(--sb-thumb-drag); transition: none;' +
+            '}}';
+
+        if (!document.getElementById('scarpa-scrollbar')) {{
+            const sb = document.createElement('div');
+            sb.id = 'scarpa-scrollbar';
+
+            const track = document.createElement('div');
+            track.id = 'scarpa-sb-track';
+
+            const btnUp = document.createElement('div');
+            btnUp.id = 'scarpa-sb-up';
+            btnUp.className = 'scarpa-sb-btn';
+            btnUp.textContent = '\u25B2';
+
+            const btnDown = document.createElement('div');
+            btnDown.id = 'scarpa-sb-down';
+            btnDown.className = 'scarpa-sb-btn';
+            btnDown.textContent = '\u25BC';
+
+            const thumb = document.createElement('div');
+            thumb.id = 'scarpa-sb-thumb';
+
+            sb.appendChild(track);
+            sb.appendChild(btnUp);
+            sb.appendChild(btnDown);
+            sb.appendChild(thumb);
+            document.body.appendChild(sb);
+
+            let dragging = false;
+            let dragStartY = 0;
+            let dragStartThumbTop = 0;
+            let currentThumbTop = 15;
+            let currentThumbHeight = 24;
+            let currentMaxThumbTop = 0;
+
+            window._updateScarpaScrollbar = function () {{
+                const buf = term.buffer.active;
+                if (!buf || buf.baseY <= 0) {{
+                    sb.style.display = 'none';
+                    return;
+                }}
+                sb.style.display = 'block';
+
+                const trackTop = 15;
+                const trackBottom = 15;
+                const trackHeight = Math.max(20, sb.clientHeight - trackTop - trackBottom);
+                const totalLines = buf.baseY + term.rows;
+                currentThumbHeight = Math.max(24, Math.round((term.rows / totalLines) * trackHeight));
+                currentMaxThumbTop = Math.max(0, trackHeight - currentThumbHeight);
+
+                const ratio = Math.min(1, Math.max(0, buf.viewportY / buf.baseY));
+                currentThumbTop = trackTop + Math.round(ratio * currentMaxThumbTop);
+
+                thumb.style.height = currentThumbHeight + 'px';
+                thumb.style.top = currentThumbTop + 'px';
+            }};
+
+            thumb.addEventListener('mousedown', function (e) {{
+                e.preventDefault();
+                e.stopPropagation();
+                dragging = true;
+                dragStartY = e.clientY;
+                dragStartThumbTop = currentThumbTop;
+                sb.classList.add('dragging');
+            }});
+
+            window.addEventListener('mousemove', function (e) {{
+                if (!dragging) return;
+                const deltaY = e.clientY - dragStartY;
+                const trackTop = 15;
+                const clampedTop = Math.max(trackTop, Math.min(trackTop + currentMaxThumbTop, dragStartThumbTop + deltaY));
+                const ratio = currentMaxThumbTop > 0 ? (clampedTop - trackTop) / currentMaxThumbTop : 1;
+                const targetLine = Math.round(ratio * term.buffer.active.baseY);
+                term.scrollToLine(targetLine);
+                window._updateScarpaScrollbar();
+            }});
+
+            window.addEventListener('mouseup', function () {{
+                if (!dragging) return;
+                dragging = false;
+                sb.classList.remove('dragging');
+            }});
+
+            track.addEventListener('mousedown', function (e) {{
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = sb.getBoundingClientRect();
+                const clickY = e.clientY - rect.top;
+                if (clickY < currentThumbTop) {{
+                    term.scrollPages(-1);
+                }} else if (clickY > currentThumbTop + currentThumbHeight) {{
+                    term.scrollPages(1);
+                }}
+                window._updateScarpaScrollbar();
+            }});
+
+            btnUp.addEventListener('mousedown', function (e) {{
+                e.preventDefault();
+                e.stopPropagation();
+                term.scrollLines(-3);
+                window._updateScarpaScrollbar();
+            }});
+
+            btnDown.addEventListener('mousedown', function (e) {{
+                e.preventDefault();
+                e.stopPropagation();
+                term.scrollLines(3);
+                window._updateScarpaScrollbar();
+            }});
+
+            sb.addEventListener('wheel', function (e) {{
+                e.preventDefault();
+                term.scrollLines(Math.sign(e.deltaY) * 3);
+                window._updateScarpaScrollbar();
+            }}, {{ passive: false }});
+
+            term.onScroll(window._updateScarpaScrollbar);
+            term.onWriteParsed(window._updateScarpaScrollbar);
+            term.onResize(window._updateScarpaScrollbar);
+            window.addEventListener('resize', window._updateScarpaScrollbar);
+        }}
+
+        if (typeof window._updateScarpaScrollbar === 'function') {{
+            requestAnimationFrame(window._updateScarpaScrollbar);
+        }}
     ";
 
         if (isInitialLoad)

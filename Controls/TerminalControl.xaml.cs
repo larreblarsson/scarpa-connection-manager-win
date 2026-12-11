@@ -335,6 +335,19 @@ public sealed partial class TerminalControl : UserControl
         return false;
     }
 
+    private static string BuildXtermAnsiColors(string palette)
+    {
+        if (string.Equals(palette, "None", StringComparison.OrdinalIgnoreCase) ||
+            !TerminalAppearanceControl.Palettes.TryGetValue(palette, out var c) ||
+            c.Length < 16)
+        {
+            return "";
+        }
+
+        return $"black: '{c[0]}', red: '{c[1]}', green: '{c[2]}', yellow: '{c[3]}', blue: '{c[4]}', magenta: '{c[5]}', cyan: '{c[6]}', white: '{c[7]}', " +
+               $"brightBlack: '{c[8]}', brightRed: '{c[9]}', brightGreen: '{c[10]}', brightYellow: '{c[11]}', brightBlue: '{c[12]}', brightMagenta: '{c[13]}', brightCyan: '{c[14]}', brightWhite: '{c[15]}', ";
+    }
+
     private static string BuildAppearanceScript(ServerConfig cfg, bool isInitialLoad)
     {
         string fontName = "Consolas";
@@ -358,30 +371,12 @@ public sealed partial class TerminalControl : UserControl
         string bg = cfg.TermBackground ?? "#101010";
         string palette = cfg.TermPalette ?? "None";
         int scrollback = cfg.TermScrollback > 0 ? cfg.TermScrollback : 10000;
-        string ansiColors = "";
-        string selectionBg;
 
-        if (palette == "Tango")
-        {
-            ansiColors = "black: '#2e3436', red: '#cc0000', green: '#4e9a06', yellow: '#c4a000', blue: '#3465a4', magenta: '#75507b', cyan: '#06989a', white: '#d3d7cf', brightBlack: '#555753', brightRed: '#ef2929', brightGreen: '#8ae234', brightYellow: '#fce94f', brightBlue: '#729fcf', brightMagenta: '#ad7fa8', brightCyan: '#34e2e2', brightWhite: '#eeeeec', ";
-            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-        }
-        else if (palette == "XTerm")
-        {
-            ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000ee', magenta: '#cd00cd', cyan: '#00cdcd', white: '#e5e5e5', brightBlack: '#7f7f7f', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#5c5cff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
-            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-        }
-        else if (palette == "Rxvt")
-        {
-            ansiColors = "black: '#000000', red: '#cd0000', green: '#00cd00', yellow: '#cdcd00', blue: '#0000cd', magenta: '#cd00cd', cyan: '#00cdcd', white: '#faebd7', brightBlack: '#404040', brightRed: '#ff0000', brightGreen: '#00ff00', brightYellow: '#ffff00', brightBlue: '#0000ff', brightMagenta: '#ff00ff', brightCyan: '#00ffff', brightWhite: '#ffffff', ";
-            selectionBg = "selectionBackground: 'rgba(255, 255, 255, 0.3)',";
-        }
-        else
-        {
-            selectionBg = IsLightColor(bg)
-                ? "selectionBackground: 'rgba(0, 0, 0, 0.25)',"
-                : "selectionBackground: 'rgba(255, 255, 255, 0.25)',";
-        }
+        string ansiColors = BuildXtermAnsiColors(palette);
+
+        string selectionBg = IsLightColor(bg)
+            ? "selectionBackground: 'rgba(0, 0, 0, 0.25)',"
+            : "selectionBackground: 'rgba(255, 255, 255, 0.28)',";
 
         string safeFontName = System.Text.Json.JsonSerializer.Serialize($"{fontName}, Consolas, monospace");
         string safeBg = System.Text.Json.JsonSerializer.Serialize(bg);
@@ -390,88 +385,88 @@ public sealed partial class TerminalControl : UserControl
         if (isInitialLoad)
         {
             return $@"
-                term.options.fontFamily = {safeFontName};
-                term.options.fontSize = {fontSize};
-                term.options.scrollback = {scrollback};
+            term.options.fontFamily = {safeFontName};
+            term.options.fontSize = {fontSize};
+            term.options.scrollback = {scrollback};
 
-                term.options.theme = {{
-                    {ansiColors}
-                    {selectionBg}
-                    background: {safeBg},
-                    foreground: {safeFg},
-                    cursor: {safeFg},
-                    cursorAccent: {safeBg}
-                }};
+            term.options.theme = {{
+                {ansiColors}
+                {selectionBg}
+                background: {safeBg},
+                foreground: {safeFg},
+                cursor: {safeFg},
+                cursorAccent: {safeBg}
+            }};
 
-                document.body.style.backgroundColor = {safeBg};
-                fitAddon.fit();
+            document.body.style.backgroundColor = {safeBg};
+            fitAddon.fit();
 
-                if (!window._scarpaLogHooked) {{
-                    window._scarpaLogHooked = true;
-                    window._logNextRow = 0;
-                    window._lastSentActiveLine = '';
+            if (!window._scarpaLogHooked) {{
+                window._scarpaLogHooked = true;
+                window._logNextRow = 0;
+                window._lastSentActiveLine = '';
 
-                    term.onLineFeed(() => {{
-                        if (term.buffer.active.baseY >= term.options.scrollback && window._logNextRow > 0) {{
-                            window._logNextRow--;
-                        }}
-                    }});
+                term.onLineFeed(() => {{
+                    if (term.buffer.active.baseY >= term.options.scrollback && window._logNextRow > 0) {{
+                        window._logNextRow--;
+                    }}
+                }});
 
-                    term.onWriteParsed(() => {{
-                        const buf = term.buffer.active;
-                        const cursorAbsRow = buf.baseY + buf.cursorY;
-                        const lines = [];
+                term.onWriteParsed(() => {{
+                    const buf = term.buffer.active;
+                    const cursorAbsRow = buf.baseY + buf.cursorY;
+                    const lines = [];
 
-                        while (window._logNextRow < cursorAbsRow) {{
-                            const line = buf.getLine(window._logNextRow);
-                            lines.push(line ? line.translateToString(true) : '');
-                            window._logNextRow++;
-                        }}
+                    while (window._logNextRow < cursorAbsRow) {{
+                        const line = buf.getLine(window._logNextRow);
+                        lines.push(line ? line.translateToString(true) : '');
+                        window._logNextRow++;
+                    }}
 
-                        const activeObj = buf.getLine(cursorAbsRow);
-                        const activeLine = activeObj ? activeObj.translateToString(true) : '';
+                    const activeObj = buf.getLine(cursorAbsRow);
+                    const activeLine = activeObj ? activeObj.translateToString(true) : '';
 
-                        if (lines.length > 0 || activeLine !== window._lastSentActiveLine) {{
-                            window._lastSentActiveLine = activeLine;
-                            window.chrome.webview.postMessage(JSON.stringify({{
-                                type: 'log_lines',
-                                lines: lines,
-                                activeLine: activeLine
-                            }}));
-                        }}
-                    }});
-                }}
+                    if (lines.length > 0 || activeLine !== window._lastSentActiveLine) {{
+                        window._lastSentActiveLine = activeLine;
+                        window.chrome.webview.postMessage(JSON.stringify({{
+                            type: 'log_lines',
+                            lines: lines,
+                            activeLine: activeLine
+                        }}));
+                    }}
+                }});
+            }}
 
-                window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
-                window.addEventListener('focus', () => term.focus());
-                document.addEventListener('click', () => term.focus());
-                term.focus();
-            ";
+            window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
+            window.addEventListener('focus', () => term.focus());
+            document.addEventListener('click', () => term.focus());
+            term.focus();
+        ";
         }
 
         return $@"
-            if (typeof term !== 'undefined') {{
-                term.options.fontFamily = {safeFontName};
-                term.options.fontSize = {fontSize};
-                term.options.scrollback = {scrollback};
+        if (typeof term !== 'undefined') {{
+            term.options.fontFamily = {safeFontName};
+            term.options.fontSize = {fontSize};
+            term.options.scrollback = {scrollback};
 
-                term.options.theme = {{
-                    {ansiColors}
-                    {selectionBg}
-                    background: {safeBg},
-                    foreground: {safeFg},
-                    cursor: {safeFg},
-                    cursorAccent: {safeBg}
-                }};
+            term.options.theme = {{
+                {ansiColors}
+                {selectionBg}
+                background: {safeBg},
+                foreground: {safeFg},
+                cursor: {safeFg},
+                cursorAccent: {safeBg}
+            }};
 
-                document.body.style.backgroundColor = {safeBg};
+            document.body.style.backgroundColor = {safeBg};
 
-                if (typeof fitAddon !== 'undefined') {{
-                    fitAddon.fit();
-                    window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
-                }}
+            if (typeof fitAddon !== 'undefined') {{
+                fitAddon.fit();
+                window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
             }}
-        ";
+        }}
+    ";
     }
 
     private async void TerminalView_NavigationCompleted(WebView2 sender, CoreWebView2NavigationCompletedEventArgs args)

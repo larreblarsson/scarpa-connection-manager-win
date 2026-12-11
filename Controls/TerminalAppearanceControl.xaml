@@ -1,0 +1,259 @@
+<UserControl
+    x:Class="scarpa_connection_manager_win.Controls.TerminalAppearanceControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid RowSpacing="16" ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="140" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Palette -->
+        <TextBlock Text="Palette:" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <ComboBox
+            x:Name="PaletteBox"
+            Grid.Row="0"
+            Grid.Column="1"
+            HorizontalAlignment="Stretch"
+            SelectedIndex="0"
+            SelectionChanged="PaletteBox_SelectionChanged">
+            <ComboBoxItem Content="None" />
+            <ComboBoxItem Content="Tango" />
+            <ComboBoxItem Content="XTerm" />
+            <ComboBoxItem Content="Rxvt" />
+            <ComboBoxItem Content="Linux Console" />
+            <ComboBoxItem Content="Campbell" />
+            <ComboBoxItem Content="PuTTY" />
+            <ComboBoxItem Content="Solarized" />
+            <ComboBoxItem Content="Dracula" />
+            <ComboBoxItem Content="Nord" />
+            <ComboBoxItem Content="Gruvbox" />
+            <ComboBoxItem Content="Monokai" />
+            <ComboBoxItem Content="One Dark" />
+        </ComboBox>
+
+        <!-- Row 1: Color Scheme -->
+        <TextBlock Text="Color scheme:" Grid.Row="1" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <ComboBox
+            x:Name="ColorSchemeBox"
+            Grid.Row="1"
+            Grid.Column="1"
+            HorizontalAlignment="Stretch"
+            SelectionChanged="ColorSchemeBox_SelectionChanged">
+            <ComboBoxItem Content="Black on light yellow" />
+            <ComboBoxItem Content="Black on white" />
+            <ComboBoxItem Content="Gray on black" />
+            <ComboBoxItem Content="Green on black" />
+            <ComboBoxItem Content="White on black" />
+            <ComboBoxItem Content="Custom" />
+        </ComboBox>
+
+        <!-- Row 2: Text Color -->
+        <TextBlock Text="Text color:" Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <Grid Grid.Row="2" Grid.Column="1">
+            <Button
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Left"
+                Padding="6,4"
+                ToolTipService.ToolTip="Pick text color">
+                <Button.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Rectangle
+                            x:Name="TermFgPreview"
+                            Width="44"
+                            Height="22"
+                            RadiusX="3"
+                            RadiusY="3"
+                            Fill="Black"
+                            Stroke="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            StrokeThickness="1" />
+                        <TextBlock
+                            x:Name="TermFgHexLabel"
+                            Text="#000000"
+                            FontFamily="Consolas"
+                            FontSize="12"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Button.Content>
+                <Button.Flyout>
+                    <Flyout
+                        x:Name="TermFgFlyout"
+                        Opening="TermFgFlyout_Opening"
+                        Opened="TermFgFlyout_Opened"
+                        Closed="TermFgFlyout_Closed">
+                        <StackPanel Spacing="12">
+                            <ColorPicker
+                                x:Name="TermFgPicker"
+                                ColorChanged="TermFgPicker_ColorChanged"
+                                IsColorChannelTextInputVisible="True"
+                                IsHexInputVisible="True" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                <Button Content="OK" Style="{ThemeResource AccentButtonStyle}" Click="TermFgOk_Click" Width="80" />
+                                <Button Content="Cancel" Click="TermFgCancel_Click" Width="80" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <TextBox x:Name="TermFgBox" Visibility="Collapsed" TextChanged="ColorBox_TextChanged" />
+        </Grid>
+
+        <!-- Row 3: Background Color -->
+        <TextBlock Text="Background:" Grid.Row="3" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <Grid Grid.Row="3" Grid.Column="1">
+            <Button
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Left"
+                Padding="6,4"
+                ToolTipService.ToolTip="Pick background color">
+                <Button.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Rectangle
+                            x:Name="TermBgPreview"
+                            Width="44"
+                            Height="22"
+                            RadiusX="3"
+                            RadiusY="3"
+                            Fill="#FFFFDD"
+                            Stroke="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            StrokeThickness="1" />
+                        <TextBlock
+                            x:Name="TermBgHexLabel"
+                            Text="#FFFFDD"
+                            FontFamily="Consolas"
+                            FontSize="12"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Button.Content>
+                <Button.Flyout>
+                    <Flyout
+                        x:Name="TermBgFlyout"
+                        Opening="TermBgFlyout_Opening"
+                        Opened="TermBgFlyout_Opened"
+                        Closed="TermBgFlyout_Closed">
+                        <StackPanel Spacing="12">
+                            <ColorPicker
+                                x:Name="TermBgPicker"
+                                ColorChanged="TermBgPicker_ColorChanged"
+                                IsColorChannelTextInputVisible="True"
+                                IsHexInputVisible="True" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                <Button Content="OK" Style="{ThemeResource AccentButtonStyle}" Click="TermBgOk_Click" Width="80" />
+                                <Button Content="Cancel" Click="TermBgCancel_Click" Width="80" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <TextBox x:Name="TermBgBox" Visibility="Collapsed" TextChanged="ColorBox_TextChanged" />
+        </Grid>
+
+        <!-- Row 4: Font Family and Size -->
+        <TextBlock Text="Font:" Grid.Row="4" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <Grid Grid.Row="4" Grid.Column="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="90" />
+            </Grid.ColumnDefinitions>
+            <ComboBox
+                x:Name="TermFontBox"
+                Grid.Column="0"
+                HorizontalAlignment="Stretch"
+                IsEditable="True"
+                MaxDropDownHeight="360"
+                SelectionChanged="TermFont_Changed"
+                LostFocus="TermFont_LostFocus"
+                ToolTipService.ToolTip="Select or type a font" />
+
+            <ComboBox
+                x:Name="TermFontSizeBox"
+                Grid.Column="1"
+                HorizontalAlignment="Stretch"
+                IsEditable="True"
+                SelectionChanged="TermFont_Changed"
+                LostFocus="TermFont_LostFocus"
+                ToolTipService.ToolTip="Font Size">
+                <x:String>8</x:String>
+                <x:String>9</x:String>
+                <x:String>10</x:String>
+                <x:String>11</x:String>
+                <x:String>12</x:String>
+                <x:String>14</x:String>
+                <x:String>16</x:String>
+                <x:String>18</x:String>
+                <x:String>20</x:String>
+                <x:String>22</x:String>
+                <x:String>24</x:String>
+                <x:String>26</x:String>
+                <x:String>28</x:String>
+                <x:String>36</x:String>
+                <x:String>48</x:String>
+                <x:String>72</x:String>
+            </ComboBox>
+        </Grid>
+
+        <!-- Row 5: Buffer Lines -->
+        <TextBlock Text="Buffer lines:" Grid.Row="5" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <NumberBox
+            x:Name="TermScrollbackBox"
+            Grid.Row="5"
+            Grid.Column="1"
+            Minimum="100"
+            Maximum="1000000"
+            SpinButtonPlacementMode="Inline" />
+
+        <!-- Row 6: Optional Reset to Defaults (shown in ServerDialog, hidden in GlobalDefaultsDialog) -->
+        <TextBlock
+            x:Name="ResetLabel"
+            Text="Defaults:"
+            Grid.Row="6"
+            Grid.Column="0"
+            VerticalAlignment="Center"
+            FontWeight="SemiBold"
+            Visibility="Collapsed" />
+        <Button
+            x:Name="ResetButton"
+            Content="Reset to Defaults"
+            Grid.Row="6"
+            Grid.Column="1"
+            HorizontalAlignment="Stretch"
+            Click="ResetButton_Click"
+            Visibility="Collapsed" />
+
+        <!-- Row 7: Live Preview -->
+        <StackPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2" Spacing="6" Margin="0,4,0,0">
+            <TextBlock
+                Text="Preview"
+                FontSize="12"
+                FontWeight="SemiBold"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Border
+                x:Name="TermPreviewBorder"
+                Background="#101010"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,10">
+                <TextBlock
+                    x:Name="TermPreviewText"
+                    FontFamily="Consolas"
+                    FontSize="14"
+                    Foreground="#D0D0D0"
+                    TextWrapping="NoWrap" />
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>

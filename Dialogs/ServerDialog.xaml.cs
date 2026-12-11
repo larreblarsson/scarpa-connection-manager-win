@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
@@ -19,12 +19,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
 
     public ServerConfig Config { get; private set; }
     public bool Saved { get; private set; } = false;
-
-    private bool _isColorUpdating = false;
-    private string _savedPickerHex = "";
-    private int _savedSchemeIndex = 0;
-    private bool _colorPickerConfirmed = false;
-    private readonly HashSet<Microsoft.UI.Xaml.Controls.Primitives.ColorSpectrum> _hookedSpectrums = new();
     private bool _isUpdatingAntiIdle = false;
     private bool _isDialogOpen = false;
     private TaskCompletionSource<bool>? _tcs;
@@ -72,9 +66,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             {
                 FolderBox.Items.Add(f);
             }
-
-            TermFontBox.ItemsSource = GetSystemFontFamilies();
-
+                        
             if (existingConfig != null)
             {
                 Config = existingConfig.Clone();
@@ -152,43 +144,16 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                 StartupCmdCheck.IsChecked = Config.StartupCmdEnabled;
                 StartupCmdPathBox.Text = Config.StartupCmdPath ?? "";
 
-                // Appearance
-                string fontStr = Config.TermFont ?? "Consolas 16";
-                int lastSpace = fontStr.LastIndexOf(' ');
-                string fontName = lastSpace > 0 ? fontStr[..lastSpace].Trim() : fontStr;
-                double fontSize = 16;
+            // Appearance
+            AppearanceEditor.LoadState(
+                paletteName: Config.TermPalette ?? "None",
+                fgHex: Config.TermForeground ?? "#000000",
+                bgHex: Config.TermBackground ?? "#FFFFDD",
+                fontString: Config.TermFont ?? "Consolas 16",
+                scrollback: Config.TermScrollback > 0 ? Config.TermScrollback : 10000);
 
-                if (lastSpace > 0 &&
-                    double.TryParse(fontStr[(lastSpace + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedSize) &&
-                    parsedSize >= 6 && parsedSize <= 144)
-                {
-                    fontSize = parsedSize;
-                }
-
-                SetComboValue(TermFontBox, fontName);
-                SetComboValue(TermFontSizeBox, fontSize.ToString(CultureInfo.InvariantCulture));
-
-                TermFgBox.Text = Config.TermForeground ?? "#000000";
-                TermBgBox.Text = Config.TermBackground ?? "#FFFFDD";
-                TermScrollbackBox.Value = Config.TermScrollback > 0 ? Config.TermScrollback : 10000;
-
-                SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
-                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
-
-                string targetPalette = Config.TermPalette ?? "None";
-
-                foreach (ComboBoxItem item in PaletteBox.Items)
-                {
-                    if (item.Content?.ToString() == targetPalette)
-                    {
-                        PaletteBox.SelectedItem = item;
-                        break;
-                    }
-                }
-
-                // RDP
-                RdpEnabledSwitch.IsOn = Config.RdpEnabled;
+            // RDP
+            RdpEnabledSwitch.IsOn = Config.RdpEnabled;
                 RdpPortBox.Text = (Config.RdpPort > 0 ? Config.RdpPort : 3389).ToString();
 
                 foreach (ComboBoxItem item in RdpResBox.Items)
@@ -229,28 +194,7 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
                 LoginActionList.ItemsSource = LoginActions;
                 PortForwardList.ItemsSource = PortForwardRules;
 
-                // Appearance
-                string targetPalette = "None";
-                foreach (ComboBoxItem item in PaletteBox.Items)
-                {
-                    if (item != null && item.Content?.ToString() == targetPalette)
-                    {
-                        PaletteBox.SelectedItem = item;
-                        break;
-                    }
-                }
-                if (PaletteBox.SelectedItem == null) PaletteBox.SelectedIndex = 0;
-
-                SetComboValue(TermFontBox, "Cascadia Mono");
-                SetComboValue(TermFontSizeBox, "16");
-
-                TermFgBox.Text = "#D0D0D0";
-                TermBgBox.Text = "#101010";
-                TermScrollbackBox.Value = 10000;
-
-                SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
-                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
+                ApplyGlobalDefaults();
 
                 RdpResBox.SelectedIndex = 0;
                 RdpAudioCheck.IsChecked = true;
@@ -262,7 +206,6 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
             JumpHostsList.ItemsSource = _jumpHosts;
 
             UpdateAuthMethodUI();
-            UpdateTerminalPreview();
             UpdateLoginActionButtonsState();
             UpdatePortForwardButtonsState();
             UpdateJumpHostButtonsState();
@@ -595,19 +538,11 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         Config.LoginActions = new List<LoginActionStep>(LoginActions);
 
         // Appearance
-        string finalFont = GetComboValue(TermFontBox, "Consolas").Trim();
-        if (string.IsNullOrWhiteSpace(finalFont)) finalFont = "Consolas";
-
-        string rawSize = GetComboValue(TermFontSizeBox, "16").Trim();
-        double validSize = double.TryParse(rawSize, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedFontSize) && parsedFontSize >= 6 && parsedFontSize <= 144
-            ? parsedFontSize
-            : 16;
-
-        Config.TermFont = $"{finalFont} {validSize.ToString(CultureInfo.InvariantCulture)}";
-        Config.TermForeground = string.IsNullOrWhiteSpace(TermFgBox.Text) ? "#000000" : TermFgBox.Text.Trim();
-        Config.TermBackground = string.IsNullOrWhiteSpace(TermBgBox.Text) ? "#FFFFDD" : TermBgBox.Text.Trim();
-        Config.TermScrollback = double.IsNaN(TermScrollbackBox.Value) ? 10000 : Math.Clamp((int)TermScrollbackBox.Value, 100, 1_000_000);
-        Config.TermPalette = (PaletteBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "None";
+        Config.TermFont = AppearanceEditor.FontString;
+        Config.TermForeground = AppearanceEditor.ForegroundHex;
+        Config.TermBackground = AppearanceEditor.BackgroundHex;
+        Config.TermScrollback = AppearanceEditor.ScrollbackLines;
+        Config.TermPalette = AppearanceEditor.PaletteName;
 
         // Port Forward
         Config.PortForwardRules = new List<PortForwardRule>(PortForwardRules);
@@ -864,397 +799,40 @@ public sealed partial class ServerDialog : Microsoft.UI.Xaml.Window
         }
     }
 
-    private void ColorSchemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isColorUpdating) return;
-
-        if (ColorSchemeBox.SelectedItem is ComboBoxItem item && item.Content != null)
-        {
-            _isColorUpdating = true;
-            try
-            {
-                string scheme = item.Content.ToString() ?? "";
-
-                switch (scheme)
-                {
-                    case "Black on light yellow":
-                        TermFgBox.Text = "#000000"; TermBgBox.Text = "#FFFFDD"; break;
-                    case "Black on white":
-                        TermFgBox.Text = "#000000"; TermBgBox.Text = "#FFFFFF"; break;
-                    case "Gray on black":
-                        TermFgBox.Text = "#AAAAAA"; TermBgBox.Text = "#000000"; break;
-                    case "Green on black":
-                        TermFgBox.Text = "#00FF00"; TermBgBox.Text = "#000000"; break;
-                    case "White on black":
-                        TermFgBox.Text = "#FFFFFF"; TermBgBox.Text = "#000000"; break;
-                }
-
-                UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
-                UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
-                UpdateTerminalPreview();
-            }
-            finally
-            {
-                _isColorUpdating = false;
-            }
-        }
-    }
-
-    private void ColorBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (sender is TextBox tb)
-        {
-            if (tb.Equals(TermFgBox)) UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
-            if (tb.Equals(TermBgBox)) UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
-            UpdateTerminalPreview();
-
-            if (!_isColorUpdating && ColorSchemeBox.SelectedIndex != 5 && tb.FocusState != FocusState.Unfocused)
-            {
-                _isColorUpdating = true;
-                try { ColorSchemeBox.SelectedIndex = 5; }
-                finally { _isColorUpdating = false; }
-            }
-        }
-    }
-
-    private static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
-    {
-        color = default;
-        if (string.IsNullOrWhiteSpace(hex) || !hex.StartsWith('#')) return false;
-
-        string raw = hex.TrimStart('#');
-        try
-        {
-            byte a = 255;
-            int offset = 0;
-
-            if (raw.Length == 8)
-            {
-                a = Convert.ToByte(raw[..2], 16);
-                offset = 2;
-            }
-
-            if (raw.Length is 6 or 8)
-            {
-                byte r = Convert.ToByte(raw.Substring(offset, 2), 16);
-                byte g = Convert.ToByte(raw.Substring(offset + 2, 2), 16);
-                byte b = Convert.ToByte(raw.Substring(offset + 4, 2), 16);
-                color = Windows.UI.Color.FromArgb(a, r, g, b);
-                return true;
-            }
-        }
-        catch { }
-
-        return false;
-    }
-
-    private static void UpdateColorPreview(string hex, Microsoft.UI.Xaml.Shapes.Rectangle preview, TextBlock? hexLabel = null, ColorPicker? picker = null)
-    {
-        if (TryParseHexColor(hex, out var color))
-        {
-            preview.Fill = new SolidColorBrush(color);
-            if (hexLabel != null)
-            {
-                hexLabel.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-            }
-            if (picker != null && picker.Color != color)
-            {
-                picker.Color = color;
-            }
-        }
-    }
-
-    private void TermFgPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
-    {
-        if (_isColorUpdating) return;
-
-        _isColorUpdating = true;
-        try
-        {
-            TermFgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel);
-            UpdateTerminalPreview();
-            ColorSchemeBox.SelectedIndex = 5;
-        }
-        finally
-        {
-            _isColorUpdating = false;
-        }
-    }
-
-    private void TermBgPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
-    {
-        if (_isColorUpdating) return;
-
-        _isColorUpdating = true;
-        try
-        {
-            TermBgBox.Text = $"#{args.NewColor.R:X2}{args.NewColor.G:X2}{args.NewColor.B:X2}";
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel);
-            UpdateTerminalPreview();
-            ColorSchemeBox.SelectedIndex = 5;
-        }
-        finally
-        {
-            _isColorUpdating = false;
-        }
-    }
-
-    private void BeginColorPick(TextBox sourceBox, Microsoft.UI.Xaml.Shapes.Rectangle preview, TextBlock hexLabel, ColorPicker picker)
-    {
-        _savedPickerHex = sourceBox.Text;
-        _savedSchemeIndex = ColorSchemeBox.SelectedIndex;
-        _colorPickerConfirmed = false;
-
-        _isColorUpdating = true;
-        try
-        {
-            UpdateColorPreview(sourceBox.Text, preview, hexLabel, picker);
-        }
-        finally
-        {
-            _isColorUpdating = false;
-        }
-    }
-
-    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match) return match;
-
-            var nested = FindDescendant<T>(child);
-            if (nested != null) return nested;
-        }
-        return null;
-    }
-
-    private static Windows.UI.Color HsvToColor(double h, double s, double v)
-    {
-        h = ((h % 360) + 360) % 360;
-        s = Math.Clamp(s, 0, 1);
-        v = Math.Clamp(v, 0, 1);
-
-        double c = v * s;
-        double x = c * (1 - Math.Abs((h / 60.0) % 2 - 1));
-        double m = v - c;
-
-        double r1, g1, b1;
-        if (h < 60) { r1 = c; g1 = x; b1 = 0; }
-        else if (h < 120) { r1 = x; g1 = c; b1 = 0; }
-        else if (h < 180) { r1 = 0; g1 = c; b1 = x; }
-        else if (h < 240) { r1 = 0; g1 = x; b1 = c; }
-        else if (h < 300) { r1 = x; g1 = 0; b1 = c; }
-        else { r1 = c; g1 = 0; b1 = x; }
-
-        byte r = (byte)Math.Round((r1 + m) * 255);
-        byte g = (byte)Math.Round((g1 + m) * 255);
-        byte b = (byte)Math.Round((b1 + m) * 255);
-        return Windows.UI.Color.FromArgb(255, r, g, b);
-    }
-
-    private void EndColorPick(TextBox sourceBox, Microsoft.UI.Xaml.Shapes.Rectangle preview, TextBlock hexLabel, ColorPicker picker)
-    {
-        if (_colorPickerConfirmed) return;
-
-        _isColorUpdating = true;
-        try
-        {
-            sourceBox.Text = _savedPickerHex;
-            ColorSchemeBox.SelectedIndex = _savedSchemeIndex;
-            UpdateColorPreview(sourceBox.Text, preview, hexLabel, picker);
-            UpdateTerminalPreview();
-        }
-        finally
-        {
-            _isColorUpdating = false;
-        }
-    }
-
-    private void TermFgFlyout_Opening(object sender, object e)
-        => BeginColorPick(TermFgBox, TermFgPreview, TermFgHexLabel, TermFgPicker);
-
-    private void TermFgFlyout_Opened(object sender, object e)
-        => EnsureSpectrumAutoBrightness(TermFgPicker);
-
-    private void TermFgFlyout_Closed(object sender, object e)
-        => EndColorPick(TermFgBox, TermFgPreview, TermFgHexLabel, TermFgPicker);
-
-    private void TermFgOk_Click(object sender, RoutedEventArgs e)
-    {
-        _colorPickerConfirmed = true;
-        TermFgFlyout.Hide();
-    }
-
-    private void TermFgCancel_Click(object sender, RoutedEventArgs e)
-    {
-        _colorPickerConfirmed = false;
-        TermFgFlyout.Hide();
-    }
-
-    private void TermBgFlyout_Opening(object sender, object e)
-        => BeginColorPick(TermBgBox, TermBgPreview, TermBgHexLabel, TermBgPicker);
-
-    private void TermBgFlyout_Opened(object sender, object e)
-        => EnsureSpectrumAutoBrightness(TermBgPicker);
-
-    private void TermBgFlyout_Closed(object sender, object e)
-        => EndColorPick(TermBgBox, TermBgPreview, TermBgHexLabel, TermBgPicker);
-
-    private void TermBgOk_Click(object sender, RoutedEventArgs e)
-    {
-        _colorPickerConfirmed = true;
-        TermBgFlyout.Hide();
-    }
-
-    private void TermBgCancel_Click(object sender, RoutedEventArgs e)
-    {
-        _colorPickerConfirmed = false;
-        TermBgFlyout.Hide();
-    }
-
-    private void EnsureSpectrumAutoBrightness(ColorPicker picker)
-    {
-        var spectrum = FindDescendant<Microsoft.UI.Xaml.Controls.Primitives.ColorSpectrum>(picker);
-        if (spectrum == null || !_hookedSpectrums.Add(spectrum)) return;
-
-        var brightnessSlider = FindDescendant<Slider>(picker);
-
-        void LiftFromBlackAtPointer(PointerRoutedEventArgs e)
-        {
-            if (picker.Color.R != 0 || picker.Color.G != 0 || picker.Color.B != 0)
-                return;
-
-            var pos = e.GetCurrentPoint(spectrum).Position;
-            double width = Math.Max(1.0, spectrum.ActualWidth);
-            double height = Math.Max(1.0, spectrum.ActualHeight);
-
-            double h = Math.Clamp(pos.X / width, 0.0, 1.0) * 360.0;
-            double s = 1.0 - Math.Clamp(pos.Y / height, 0.0, 1.0);
-
-            if (brightnessSlider != null && brightnessSlider.Value <= 0)
-                brightnessSlider.Value = 100;
-
-            picker.Color = HsvToColor(h, s, 1.0);
-        }
-
-        spectrum.AddHandler(
-            UIElement.PointerPressedEvent,
-            new PointerEventHandler((_, e) => LiftFromBlackAtPointer(e)),
-            handledEventsToo: true);
-
-        spectrum.AddHandler(
-            UIElement.PointerMovedEvent,
-            new PointerEventHandler((_, e) =>
-            {
-                if (e.Pointer.IsInContact) LiftFromBlackAtPointer(e);
-            }),
-            handledEventsToo: true);
-    }
-
-    private void TermFont_Changed(object sender, SelectionChangedEventArgs e)
-        => UpdateTerminalPreview();
-
-    private void TermFont_LostFocus(object sender, RoutedEventArgs e)
-        => UpdateTerminalPreview();
-
-    private void UpdateTerminalPreview()
-    {
-        if (TermPreviewBorder == null || TermPreviewText == null) return;
-
-        if (TryParseHexColor(TermBgBox.Text, out var bgColor))
-            TermPreviewBorder.Background = new SolidColorBrush(bgColor);
-
-        if (TryParseHexColor(TermFgBox.Text, out var fgColor))
-            TermPreviewText.Foreground = new SolidColorBrush(fgColor);
-
-        string fontName = GetComboValue(TermFontBox, "Consolas").Trim();
-        if (!string.IsNullOrWhiteSpace(fontName))
-        {
-            try { TermPreviewText.FontFamily = new FontFamily(fontName); }
-            catch { TermPreviewText.FontFamily = new FontFamily("Consolas"); }
-        }
-
-        string rawSize = GetComboValue(TermFontSizeBox, "16").Trim();
-        if (double.TryParse(rawSize, NumberStyles.Float, CultureInfo.InvariantCulture, out double size) && size is >= 6 and <= 72)
-        {
-            TermPreviewText.FontSize = size;
-        }
-    }
-
-    private void ResetAppearance_Click(object sender, RoutedEventArgs e)
+    private void ApplyGlobalDefaults(bool includeLogPath = false)
     {
         var localSettings = new Services.UnpackagedSettings();
 
-        _isColorUpdating = true;
-        try
+        int paletteIdx = int.TryParse(localSettings.Values["GlobalDefaultPalette"]?.ToString(), out int pIdx) ? pIdx : 0;
+        int? schemeIdx = int.TryParse(localSettings.Values["GlobalDefaultScheme"]?.ToString(), out int sIdx) ? sIdx : null;
+        string fg = localSettings.Values["GlobalDefaultFg"] as string ?? "#000000";
+        string bg = localSettings.Values["GlobalDefaultBg"] as string ?? "#FFFFDD";
+        string globalFont = localSettings.Values["GlobalDefaultFont"] as string ?? "Cascadia Mono 16";
+        double scrollback = double.TryParse(localSettings.Values["GlobalDefaultScrollback"]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sb) ? sb : 10000.0;
+
+        AppearanceEditor.LoadState(
+            paletteName: null,
+            fgHex: fg,
+            bgHex: bg,
+            fontString: globalFont,
+            scrollback: scrollback,
+            explicitPaletteIndex: paletteIdx,
+            explicitSchemeIndex: schemeIdx);
+
+        if (includeLogPath)
         {
-            int paletteIdx = int.TryParse(localSettings.Values["GlobalDefaultPalette"]?.ToString(), out int pIdx) ? pIdx : 0;
-            PaletteBox.SelectedIndex = Math.Clamp(paletteIdx, 0, PaletteBox.Items.Count - 1);
-
-            TermFgBox.Text = localSettings.Values["GlobalDefaultFg"] as string ?? "#000000";
-            TermBgBox.Text = localSettings.Values["GlobalDefaultBg"] as string ?? "#FFFFDD";
-
-            string globalFont = localSettings.Values["GlobalDefaultFont"] as string ?? "Consolas 16";
-            int lastSpaceGlobal = globalFont.LastIndexOf(' ');
-            string globalFontName = lastSpaceGlobal > 0 ? globalFont[..lastSpaceGlobal].Trim() : globalFont.Trim();
-            double globalFontSize = 16;
-
-            if (lastSpaceGlobal > 0 &&
-                double.TryParse(globalFont[(lastSpaceGlobal + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedGlobalSize) &&
-                parsedGlobalSize >= 6 && parsedGlobalSize <= 144)
-            {
-                globalFontSize = parsedGlobalSize;
-            }
-
-            SetComboValue(TermFontBox, string.IsNullOrWhiteSpace(globalFontName) ? "Consolas" : globalFontName);
-            SetComboValue(TermFontSizeBox, globalFontSize.ToString(CultureInfo.InvariantCulture));
-
-            double scrollback = double.TryParse(localSettings.Values["GlobalDefaultScrollback"]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sb) ? sb : 10000.0;
-            TermScrollbackBox.Value = double.IsNaN(scrollback) ? 10000.0 : Math.Clamp(scrollback, 100, 1_000_000);
-
             string? globalLog = localSettings.Values["GlobalDefaultLogPath"] as string;
             if (!string.IsNullOrWhiteSpace(globalLog))
             {
                 LogPathTextBox.Text = globalLog;
             }
-
-            SyncSchemeDropdown(TermFgBox.Text, TermBgBox.Text);
-            UpdateColorPreview(TermFgBox.Text, TermFgPreview, TermFgHexLabel, TermFgPicker);
-            UpdateColorPreview(TermBgBox.Text, TermBgPreview, TermBgHexLabel, TermBgPicker);
-            UpdateTerminalPreview();
-        }
-        finally
-        {
-            _isColorUpdating = false;
         }
     }
 
-    private void SyncSchemeDropdown(string fg, string bg)
-    {
-        _isColorUpdating = true;
-        try
-        {
-            string fgUpper = fg?.ToUpperInvariant() ?? "";
-            string bgUpper = bg?.ToUpperInvariant() ?? "";
-
-            if (fgUpper == "#000000" && bgUpper == "#FFFFDD") ColorSchemeBox.SelectedIndex = 0;
-            else if (fgUpper == "#000000" && bgUpper == "#FFFFFF") ColorSchemeBox.SelectedIndex = 1;
-            else if (fgUpper == "#AAAAAA" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 2;
-            else if (fgUpper == "#00FF00" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 3;
-            else if (fgUpper == "#FFFFFF" && bgUpper == "#000000") ColorSchemeBox.SelectedIndex = 4;
-            else ColorSchemeBox.SelectedIndex = 5;
-        }
-        finally
-        {
-            _isColorUpdating = false;
-        }
-    }
+    private void ResetAppearance_Click(object sender, RoutedEventArgs e)
+        => ApplyGlobalDefaults(includeLogPath: true);
 
     // --- POPUP DIALOG PORT FORWARDING HANDLERS ---
-
     private void PortForwardList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         => UpdatePortForwardButtonsState();
 

@@ -49,6 +49,8 @@ public sealed partial class SshSessionWindow : Window
 
         // Calculate exact width needed to prevent drawing over the Minimize/Maximize/Close buttons
         RightPaddingGrid.Width = appWindow.TitleBar.RightInset;
+        appWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        appWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
 
         this.Closed += SshSessionWindow_Closed;
 

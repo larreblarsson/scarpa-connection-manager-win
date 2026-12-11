@@ -139,6 +139,7 @@
   </ItemGroup>
   
   <ItemGroup>
+    <None Remove="Controls\TerminalAppearanceControl.xaml" />
     <None Remove="Controls\TerminalControl.xaml" />
     <None Remove="Dialogs\AndroidMirrorWindow.xaml" />
     <None Remove="Dialogs\GlobalDefaultsDialog.xaml" />
@@ -191,6 +192,12 @@
     <Content Update="Assets\snap_icon.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+  </ItemGroup>
+  
+  <ItemGroup>
+    <Page Update="Controls\TerminalAppearanceControl.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
   </ItemGroup>
   
   <ItemGroup>

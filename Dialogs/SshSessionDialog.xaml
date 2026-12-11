@@ -6,42 +6,98 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid x:Name="RootGrid">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <Grid>
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="WindowOuterBorderBrush" Color="#B8C0CC" />
+                        <SolidColorBrush x:Key="TitleBarSurfaceBrush" Color="#ECEFF4" />
+                        <SolidColorBrush x:Key="TitleBarDividerBrush" Color="#C8D0DC" />
+                        <SolidColorBrush x:Key="TerminalFrameBorderBrush" Color="#D0D7DE" />
+                        <SolidColorBrush x:Key="WindowBackdropBrush" Color="#F6F8FA" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                        <SolidColorBrush x:Key="WindowOuterBorderBrush" Color="#454A52" />
+                        <SolidColorBrush x:Key="TitleBarSurfaceBrush" Color="#25282E" />
+                        <SolidColorBrush x:Key="TitleBarDividerBrush" Color="#3A3F47" />
+                        <SolidColorBrush x:Key="TerminalFrameBorderBrush" Color="#343941" />
+                        <SolidColorBrush x:Key="WindowBackdropBrush" Color="#181A1E" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+            </ResourceDictionary>
+        </Grid.Resources>
 
-        <!-- Custom Title Bar -->
-        <Grid x:Name="AppTitleBar" Height="32" Background="Transparent">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <!-- Outer 1px frame around the entire SSH window -->
+        <Border
+            Background="{ThemeResource WindowBackdropBrush}"
+            BorderBrush="{ThemeResource WindowOuterBorderBrush}"
+            BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="36" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-            <Image Source="/Assets/scarpa_icon.ico" Width="16" Height="16" Margin="10,0,10,0" VerticalAlignment="Center"/>
+                <!-- Shaded top bar with a sharp 1px bottom edge -->
+                <Border
+                    Grid.Row="0"
+                    Background="{ThemeResource TitleBarSurfaceBrush}"
+                    BorderBrush="{ThemeResource TitleBarDividerBrush}"
+                    BorderThickness="0,0,0,1">
+                    <Grid x:Name="AppTitleBar" Background="Transparent">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-            <TextBlock x:Name="AppTitleText"
-                       Grid.Column="1"
-                       VerticalAlignment="Center"
-                       FontSize="12"
-                       Margin="0,0,8,0"
-                       TextTrimming="CharacterEllipsis"/>
+                        <Image
+                            Grid.Column="0"
+                            Width="16"
+                            Height="16"
+                            Margin="12,0,8,0"
+                            VerticalAlignment="Center"
+                            Source="ms-appx:///Assets/scarpa_icon.ico" />
 
-            <!-- Edit Settings Button -->
-            <Button x:Name="EditConfigBtn" Grid.Column="2" Background="Transparent" BorderThickness="0"
-                    Width="46" Height="32" Padding="0" Click="EditConfigBtn_Click"
-                    ToolTipService.ToolTip="Edit Session Settings">
-                <SymbolIcon Symbol="Setting" />
-            </Button>
+                        <TextBlock
+                            x:Name="AppTitleText"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            TextTrimming="CharacterEllipsis" />
 
-            <!-- System Buttons Padding (Minimize, Maximize, Close) -->
-            <Grid x:Name="RightPaddingGrid" Grid.Column="3"/>
-        </Grid>
+                        <Button
+                            x:Name="EditConfigBtn"
+                            Grid.Column="2"
+                            Width="36"
+                            Height="30"
+                            Margin="4,0"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="EditConfigBtn_Click"
+                            ToolTipService.ToolTip="Session Settings">
+                            <FontIcon FontSize="14" Glyph="&#xE713;" />
+                        </Button>
 
-        <!-- Terminal Container -->
-        <Grid x:Name="TerminalGrid" Grid.Row="1"/>
+                        <Grid x:Name="RightPaddingGrid" Grid.Column="3" />
+                    </Grid>
+                </Border>
+
+                <!-- Framed terminal viewport with a subtle inset edge -->
+                <Border
+                    Grid.Row="1"
+                    Margin="4"
+                    BorderBrush="{ThemeResource TerminalFrameBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="3">
+                    <Grid x:Name="TerminalGrid" />
+                </Border>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

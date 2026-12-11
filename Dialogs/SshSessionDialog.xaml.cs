@@ -20,10 +20,11 @@ public sealed partial class SshSessionWindow : Window
     private readonly List<ServerConfig>? _allServers;
     private readonly CancellationTokenSource _connectCts = new();
     private bool _isClosed;
-
+    
     public SshSessionWindow(ServerConfig cfg, string? logPath, List<ServerConfig>? allServers = null, IDisposable? jumpTunnel = null)
     {
         this.InitializeComponent();
+        this.Activated += SshSessionWindow_Activated;
 
         _initialConfig = cfg;
         _logPath = logPath;
@@ -49,6 +50,7 @@ public sealed partial class SshSessionWindow : Window
 
         // Calculate exact width needed to prevent drawing over the Minimize/Maximize/Close buttons
         RightPaddingGrid.Width = appWindow.TitleBar.RightInset;
+        this.SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
         appWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
         appWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
 
@@ -238,6 +240,18 @@ public sealed partial class SshSessionWindow : Window
             }
 
             return tcs.Task.GetAwaiter().GetResult();
+        }
+    }
+
+    private void SshSessionWindow_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        bool isActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        foreach (var child in TerminalGrid.Children)
+        {
+            if (child is Controls.TerminalControl tc)
+            {
+                tc.SetWindowActiveState(isActive);
+            }
         }
     }
 

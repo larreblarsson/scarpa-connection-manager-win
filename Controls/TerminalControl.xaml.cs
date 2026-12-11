@@ -49,6 +49,7 @@ public sealed partial class TerminalControl : UserControl
     private string? _currentExpect;
     private TaskCompletionSource<bool>? _expectTcs;
     private readonly StringBuilder _loginBuffer = new();
+    private bool _isWindowActive = true;
 
     public TerminalControl(ServerConfig cfg, string? logPath, IDisposable? jumpTunnel = null)
     {
@@ -348,7 +349,22 @@ public sealed partial class TerminalControl : UserControl
                $"brightBlack: '{c[8]}', brightRed: '{c[9]}', brightGreen: '{c[10]}', brightYellow: '{c[11]}', brightBlue: '{c[12]}', brightMagenta: '{c[13]}', brightCyan: '{c[14]}', brightWhite: '{c[15]}', ";
     }
 
-    private static string BuildAppearanceScript(ServerConfig cfg, bool isInitialLoad)
+    public async void SetWindowActiveState(bool isActive)
+    {
+        _isWindowActive = isActive;
+        if (!_isClosed && TerminalView?.CoreWebView2 != null)
+        {
+            try
+            {
+                string op = isActive ? "add" : "remove";
+                await TerminalView.CoreWebView2.ExecuteScriptAsync(
+                    $"document.body?.classList.{op}('window-active');");
+            }
+            catch { }
+        }
+    }
+
+    private static string BuildAppearanceScript(ServerConfig cfg, bool isInitialLoad, bool isWindowActive = true)
     {
         string fontName = "Consolas";
         int fontSize = 11;
@@ -374,13 +390,79 @@ public sealed partial class TerminalControl : UserControl
 
         string ansiColors = BuildXtermAnsiColors(palette);
 
-        string selectionBg = IsLightColor(bg)
+        bool isLight = IsLightColor(bg);
+        string selectionBg = isLight
             ? "selectionBackground: 'rgba(0, 0, 0, 0.25)',"
             : "selectionBackground: 'rgba(255, 255, 255, 0.28)',";
+
+        string thumbActive = isLight ? "rgba(0, 0, 0, 0.32)" : "rgba(255, 255, 255, 0.32)";
+        string thumbHover = isLight ? "rgba(0, 0, 0, 0.52)" : "rgba(255, 255, 255, 0.52)";
+        string thumbInactive = isLight ? "rgba(0, 0, 0, 0.18)" : "rgba(255, 255, 255, 0.20)";
+        string colorScheme = isLight ? "light" : "dark";
+        string activeClassJs = isWindowActive ? "true" : "false";
 
         string safeFontName = System.Text.Json.JsonSerializer.Serialize($"{fontName}, Consolas, monospace");
         string safeBg = System.Text.Json.JsonSerializer.Serialize(bg);
         string safeFg = System.Text.Json.JsonSerializer.Serialize(fg);
+
+        string layoutAndScrollbarCss = $@"
+        document.documentElement.style.colorScheme = '{colorScheme}';
+        document.body.style.backgroundColor = {safeBg};
+        document.body.style.margin = '0';
+        document.body.style.padding = '0';
+        document.body.classList.toggle('window-active', {activeClassJs});
+
+        if (term.element) {{
+            if (term.element.parentElement) {{
+                term.element.parentElement.style.padding = '0';
+                term.element.parentElement.style.margin = '0';
+            }}
+            term.element.style.boxSizing = 'border-box';
+            term.element.style.padding = '4px 0 4px 6px';
+        }}
+
+        let sbStyle = document.getElementById('scarpa-scrollbar-style');
+        if (!sbStyle) {{
+            sbStyle = document.createElement('style');
+            sbStyle.id = 'scarpa-scrollbar-style';
+            document.head.appendChild(sbStyle);
+        }}
+        sbStyle.textContent = `
+            .xterm-viewport::-webkit-scrollbar {{
+                width: 10px;
+                background: transparent;
+            }}
+            .xterm-viewport::-webkit-scrollbar-track {{
+                background: transparent;
+            }}
+            .xterm-viewport::-webkit-scrollbar-button {{
+                display: none;
+                width: 0;
+                height: 0;
+            }}
+            .xterm-viewport::-webkit-scrollbar-thumb {{
+                background-color: {thumbInactive};
+                background-clip: content-box;
+                border-radius: 999px;
+                border-top: 2px solid transparent;
+                border-bottom: 2px solid transparent;
+                border-left: 6px solid transparent;
+                border-right: 1px solid transparent;
+            }}
+            body.window-active .xterm-viewport::-webkit-scrollbar-thumb {{
+                background-color: {thumbActive};
+                border-top: 2px solid transparent;
+                border-bottom: 2px solid transparent;
+                border-left: 2px solid transparent;
+                border-right: 2px solid transparent;
+            }}
+            body.window-active .xterm-viewport::-webkit-scrollbar-thumb:hover {{
+                background-color: {thumbHover};
+                border-left: 1px solid transparent;
+                border-right: 1px solid transparent;
+            }}
+        `;
+    ";
 
         if (isInitialLoad)
         {
@@ -398,7 +480,7 @@ public sealed partial class TerminalControl : UserControl
                 cursorAccent: {safeBg}
             }};
 
-            document.body.style.backgroundColor = {safeBg};
+            {layoutAndScrollbarCss}
             fitAddon.fit();
 
             if (!window._scarpaLogHooked) {{
@@ -438,7 +520,13 @@ public sealed partial class TerminalControl : UserControl
             }}
 
             window.chrome.webview.postMessage(JSON.stringify({{ type: 'resize', cols: term.cols, rows: term.rows }}));
-            window.addEventListener('focus', () => term.focus());
+            window.addEventListener('focus', () => {{
+                document.body.classList.add('window-active');
+                term.focus();
+            }});
+            window.addEventListener('blur', () => {{
+                document.body.classList.remove('window-active');
+            }});
             document.addEventListener('click', () => term.focus());
             term.focus();
         ";
@@ -459,7 +547,7 @@ public sealed partial class TerminalControl : UserControl
                 cursorAccent: {safeBg}
             }};
 
-            document.body.style.backgroundColor = {safeBg};
+            {layoutAndScrollbarCss}
 
             if (typeof fitAddon !== 'undefined') {{
                 fitAddon.fit();
@@ -476,7 +564,7 @@ public sealed partial class TerminalControl : UserControl
 
         try
         {
-            await TerminalView.CoreWebView2.ExecuteScriptAsync(BuildAppearanceScript(_config, isInitialLoad: true));
+            await TerminalView.CoreWebView2.ExecuteScriptAsync(BuildAppearanceScript(_config, isInitialLoad: true, _isWindowActive));
             if (!_isClosed)
             {
                 TerminalView.Focus(FocusState.Programmatic);
@@ -1035,8 +1123,9 @@ public sealed partial class TerminalControl : UserControl
 
         try
         {
-            await TerminalView.CoreWebView2.ExecuteScriptAsync(BuildAppearanceScript(_config, isInitialLoad: false));
+            await TerminalView.CoreWebView2.ExecuteScriptAsync(BuildAppearanceScript(_config, isInitialLoad: false, _isWindowActive));
         }
+
         catch (Exception ex)
         {
             Debug.WriteLine($"Live appearance update failed: {ex.Message}");

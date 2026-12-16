@@ -740,8 +740,9 @@ public sealed partial class TerminalControl : UserControl
                 string username = string.IsNullOrWhiteSpace(cfg.User) ? "root" : cfg.User;
                 var authMethods = new List<AuthenticationMethod>();
                 string? resolvedPassword = null;
+                bool hasKeyFile = cfg.AuthMethod == "key_file" && !string.IsNullOrWhiteSpace(cfg.KeyFile);
 
-                if (cfg.AuthMethod == "key_file" && !string.IsNullOrWhiteSpace(cfg.KeyFile))
+                if (hasKeyFile)
                 {
                     if (File.Exists(cfg.KeyFile))
                     {
@@ -763,13 +764,22 @@ public sealed partial class TerminalControl : UserControl
                         ? PromptForSecret($"Enter password for {username}@{_config.Name}:")
                         : cfg.Password?.ToPlainString();
 
+                    if (cfg.AuthMethod == "ask" && resolvedPassword == null)
+                    {
+                        SendToTerminal("\r\n\x1b[33mAuthentication cancelled.\x1b[0m\r\n");
+                        return;
+                    }
+
                     if (!string.IsNullOrEmpty(resolvedPassword))
                     {
                         authMethods.Add(new PasswordAuthenticationMethod(username, resolvedPassword));
                     }
                     else
                     {
+                        // Register both "none" and empty-string "password" so SSH.NET matches servers
+                        // advertising (publickey,password) and supports passwordless / blank-password logins.
                         authMethods.Add(new NoneAuthenticationMethod(username));
+                        authMethods.Add(new PasswordAuthenticationMethod(username, string.Empty));
                     }
 
                     var kbdAuth = new KeyboardInteractiveAuthenticationMethod(username);
@@ -838,10 +848,18 @@ public sealed partial class TerminalControl : UserControl
                         ex is System.Net.Sockets.SocketException ||
                         ex.InnerException is System.Net.Sockets.SocketException;
 
-                    if (isTunnelStreamBlocked && jumpChain.LastHopClient.IsConnected)
+                    bool isJumpAuthFallback =
+                        ex is Renci.SshNet.Common.SshAuthenticationException &&
+                        !hasKeyFile &&
+                        string.IsNullOrEmpty(resolvedPassword);
+
+                    if ((isTunnelStreamBlocked || isJumpAuthFallback) && jumpChain.LastHopClient.IsConnected)
                     {
                         useBastionShellFallback = true;
-                        SendToTerminal($"\r\n\x1b[33m[Jump Tunnel] Bastion {jumpChain.LastHopHost} closed direct-tcpip stream — hopping via interactive SSH...\x1b[0m\r\n");
+                        string reason = isJumpAuthFallback
+                            ? "No destination password configured — hopping via jump host SSH..."
+                            : $"Bastion {jumpChain.LastHopHost} closed direct-tcpip stream — hopping via interactive SSH...";
+                        SendToTerminal($"\r\n\x1b[33m[Jump Tunnel] {reason}\x1b[0m\r\n");
                     }
                     else
                     {
